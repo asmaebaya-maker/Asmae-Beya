@@ -1,0 +1,297 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "App user account record representing staff or director roles",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID"
+        },
+        "fullName": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Directeur", "Administrateur", "Enseignant", "Surveillant"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "fullName", "email", "role", "createdAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Student registration form",
+      "type": "object",
+      "properties": {
+        "studentId": {
+          "type": "string"
+        },
+        "firstName": {
+          "type": "string"
+        },
+        "lastName": {
+          "type": "string"
+        },
+        "photo": {
+          "type": "string",
+          "description": "Base64 string or file URL of student picture"
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["M", "F"]
+        },
+        "birthDate": {
+          "type": "string"
+        },
+        "parentName": {
+          "type": "string"
+        },
+        "parentPhone": {
+          "type": "string"
+        },
+        "parentEmail": {
+          "type": "string"
+        },
+        "address": {
+          "type": "string"
+        },
+        "schoolLevel": {
+          "type": "string",
+          "enum": ["Préscolaire", "Primaire", "Collège", "Lycée"]
+        },
+        "className": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "studentId",
+        "firstName",
+        "lastName",
+        "gender",
+        "birthDate",
+        "parentName",
+        "parentPhone",
+        "schoolLevel",
+        "className",
+        "createdAt"
+      ]
+    },
+    "Class": {
+      "title": "Class",
+      "description": "Class configuration",
+      "type": "object",
+      "properties": {
+        "classId": {
+          "type": "string"
+        },
+        "className": {
+          "type": "string"
+        },
+        "schoolLevel": {
+          "type": "string",
+          "enum": ["Préscolaire", "Primaire", "Collège", "Lycée"]
+        },
+        "studentCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["classId", "className", "schoolLevel", "studentCount", "createdAt"]
+    },
+    "Attendance": {
+      "title": "Attendance",
+      "description": "Daily attendance checks for specific students",
+      "type": "object",
+      "properties": {
+        "attendanceId": {
+          "type": "string"
+        },
+        "studentId": {
+          "type": "string"
+        },
+        "studentName": {
+          "type": "string"
+        },
+        "className": {
+          "type": "string"
+        },
+        "schoolLevel": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Présent", "Absent", "Retard", "Absence justifiée", "Absence non justifiée"]
+        },
+        "justification": {
+          "type": "string"
+        },
+        "createdBy": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["attendanceId", "studentId", "studentName", "className", "schoolLevel", "date", "status", "createdBy", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Exported attendance or statistics reports",
+      "type": "object",
+      "properties": {
+        "reportId": {
+          "type": "string"
+        },
+        "reportType": {
+          "type": "string",
+          "enum": ["Journalier", "Hebdomadaire", "Mensuel", "Annuel"]
+        },
+        "generatedDate": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "generatedBy": {
+          "type": "string"
+        }
+      },
+      "required": ["reportId", "reportType", "generatedDate", "generatedBy"]
+    },
+    "Setting": {
+      "title": "Setting",
+      "description": "School administration system configurations",
+      "type": "object",
+      "properties": {
+        "schoolName": {
+          "type": "string"
+        },
+        "logo": {
+          "type": "string"
+        },
+        "phone": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string"
+        },
+        "address": {
+          "type": "string"
+        },
+        "academicYear": {
+          "type": "string"
+        }
+      },
+      "required": ["schoolName", "phone", "email", "address", "academicYear"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Alert messages for absentees or schedule events",
+      "type": "object",
+      "properties": {
+        "notificationId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["notificationId", "title", "message", "date"]
+    },
+    "Justification": {
+      "title": "Justification",
+      "description": "Parental or medical justification certificates links",
+      "type": "object",
+      "properties": {
+        "justificationId": {
+          "type": "string"
+        },
+        "studentId": {
+          "type": "string"
+        },
+        "fileUrl": {
+          "type": "string"
+        },
+        "uploadDate": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["justificationId", "studentId", "fileUrl", "uploadDate"]
+    }
+  },
+  "firestore": {
+    "users": {
+      "schema": {
+        "$ref": "#/entities/User"
+      },
+      "description": "List of authorized staff users mapped by user physical IDs"
+    },
+    "students": {
+      "schema": {
+        "$ref": "#/entities/Student"
+      },
+      "description": "Database of registered students"
+    },
+    "classes": {
+      "schema": {
+        "$ref": "#/entities/Class"
+      },
+      "description": "Classes definition list"
+    },
+    "attendance": {
+      "schema": {
+        "$ref": "#/entities/Attendance"
+      },
+      "description": "Roll call logging and history"
+    },
+    "reports": {
+      "schema": {
+        "$ref": "#/entities/Report"
+      },
+      "description": "Historical records of generated reports"
+    },
+    "settings": {
+      "schema": {
+        "$ref": "#/entities/Setting"
+      },
+      "description": "Schoowide general constants"
+    },
+    "notifications": {
+      "schema": {
+        "$ref": "#/entities/Notification"
+      },
+      "description": "System-wide log of broadcasted alerts"
+    },
+    "justifications": {
+      "schema": {
+        "$ref": "#/entities/Justification"
+      },
+      "description": "Linked electronic storage document entries for non-presences"
+    }
+  }
+}

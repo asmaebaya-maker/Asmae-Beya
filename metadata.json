@@ -1,0 +1,6 @@
+{
+  "name": "Groupe Scolaire Générations Futures (GSGF)",
+  "description": "Système complet et professionnel de gestion et de suivi des présences et des absences en temps réel pour le GSGF.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,109 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Global Safety Net (default deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable, hardened helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrapAdmin() {
+      return request.auth.token.email == "asmae.baya@gmail.com";
+    }
+
+    function getUserData(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    function hasUserDoc(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid));
+    }
+
+    function getUserRole() {
+      return getUserData(request.auth.uid).role;
+    }
+
+    function isDirecteur() {
+      return isSignedIn() && (isBootstrapAdmin() || (hasUserDoc(request.auth.uid) && getUserRole() == "Directeur"));
+    }
+
+    function isAdministrateur() {
+      return isSignedIn() && (isBootstrapAdmin() || (hasUserDoc(request.auth.uid) && (getUserRole() == "Administrateur" || getUserRole() == "Directeur")));
+    }
+
+    function isEnseignant() {
+      return isSignedIn() && (hasUserDoc(request.auth.uid) && getUserRole() == "Enseignant");
+    }
+
+    function isSurveillant() {
+      return isSignedIn() && (hasUserDoc(request.auth.uid) && getUserRole() == "Surveillant");
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Users collection
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && userId == request.auth.uid && (
+        isBootstrapAdmin() || 
+        isAdministrateur() || 
+        request.resource.data.role == "Surveillant" || 
+        request.resource.data.role == "Enseignant"
+      );
+      allow update: if isSignedIn() && (
+        isAdministrateur() || 
+        (userId == request.auth.uid && request.resource.data.role == resource.data.role)
+      );
+      allow delete: if isAdministrateur();
+    }
+
+    // Students collection
+    match /students/{studentId} {
+      allow read: if isSignedIn();
+      allow write: if isAdministrateur() || isDirecteur();
+    }
+
+    // Classes collection
+    match /classes/{classId} {
+      allow read: if isSignedIn();
+      allow write: if isAdministrateur() || isDirecteur();
+    }
+
+    // Attendance collection
+    match /attendance/{attendanceId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn(); // Teachers, surveillants, administrators write attendance
+    }
+
+    // Reports collection
+    match /reports/{reportId} {
+      allow read: if isSignedIn();
+      allow write: if isAdministrateur() || isDirecteur();
+    }
+
+    // Settings collection
+    match /settings/{settingId} {
+      allow read: if isSignedIn();
+      allow write: if isAdministrateur() || isDirecteur();
+    }
+
+    // Notifications collection
+    match /notifications/{notificationId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn();
+    }
+
+    // Justifications collection
+    match /justifications/{justificationId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn();
+    }
+  }
+}
