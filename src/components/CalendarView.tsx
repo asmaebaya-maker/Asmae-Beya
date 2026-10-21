@@ -83,7 +83,7 @@ export default function CalendarView() {
         <button
           onClick={() => setIsModalOpen(true)}
           id="btn-add-event-trigger"
-          className="flex items-center gap-1.5 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white font-semibold text-xs rounded-xl transition-all shadow-md shadow-teal-500/10 cursor-pointer"
+          className="w-full sm:w-auto min-h-[40px] flex items-center justify-center gap-1.5 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white font-semibold text-xs rounded-xl transition-all shadow-md shadow-teal-500/10 cursor-pointer"
         >
           <Plus size={16} />
           Ajouter une date importante
@@ -194,11 +194,11 @@ export default function CalendarView() {
 
       {/* Modal - Create academic Event */}
       {isModalOpen && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl w-full max-w-sm shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 border border-slate-100 dark:border-slate-800">
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 z-50 overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl w-full max-w-sm shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 border border-slate-100 dark:border-slate-800 my-auto max-h-[92vh] overflow-y-auto">
             
             {/* Modal Header */}
-            <div className="flex justify-between items-center px-6 py-4 border-b border-slate-100 dark:border-slate-800">
+            <div className="flex justify-between items-center px-5 sm:px-6 py-4 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-2">
                 <Calendar size={18} className="text-teal-600" />
                 <h3 className="font-bold text-slate-800 dark:text-white text-sm">
@@ -207,14 +207,14 @@ export default function CalendarView() {
               </div>
               <button 
                 onClick={() => setIsModalOpen(false)}
-                className="p-1 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 text-slate-400 hover:text-slate-600 rounded-lg"
+                className="p-1.5 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
               >
                 <X size={16} />
               </button>
             </div>
 
             {/* Form list fields */}
-            <form onSubmit={handleFormSubmit} className="p-6 space-y-4">
+            <form onSubmit={handleFormSubmit} className="p-5 sm:p-6 space-y-4">
               
               <div className="space-y-1">
                 <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Intitulé de l'événement *</label>
@@ -224,7 +224,7 @@ export default function CalendarView() {
                   placeholder="Ex: Vacances de Printemps, Contrôles..."
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-1 focus:ring-teal-500 dark:bg-slate-950 dark:text-white"
+                  className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-1 focus:ring-teal-500 dark:bg-slate-950 dark:text-white"
                 />
               </div>
 
@@ -233,7 +233,7 @@ export default function CalendarView() {
                 <select
                   value={type}
                   onChange={(e) => setType(e.target.value as any)}
-                  className="w-full px-3 py-1.5 text-xs border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none dark:bg-slate-950 dark:text-gray-300"
+                  className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none dark:bg-slate-950 dark:text-gray-300 font-semibold"
                 >
                   <option value="event">Événement simple de l'école</option>
                   <option value="holiday">Vacances & jours fériés scolaires</option>
@@ -249,7 +249,7 @@ export default function CalendarView() {
                   required
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none dark:bg-slate-950 dark:text-white"
+                  className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none dark:bg-slate-950 dark:text-white"
                 />
               </div>
 
@@ -259,7 +259,7 @@ export default function CalendarView() {
                   rows={3}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-1 focus:ring-teal-500 dark:bg-slate-950 dark:text-white"
+                  className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-1 focus:ring-teal-500 dark:bg-slate-950 dark:text-white"
                 />
               </div>
 
@@ -267,13 +267,13 @@ export default function CalendarView() {
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="flex-1 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg text-center cursor-pointer"
+                  className="flex-1 min-h-[44px] flex items-center justify-center py-2 px-3 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl text-center cursor-pointer"
                 >
                   Annuler
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-1.5 text-xs font-semibold text-white bg-teal-600 hover:bg-teal-700 rounded-lg text-center shadow-md shadow-teal-500/10 cursor-pointer"
+                  className="flex-1 min-h-[44px] flex items-center justify-center py-2 px-3 text-xs font-bold text-white bg-teal-600 hover:bg-teal-700 rounded-xl text-center shadow-md shadow-teal-500/10 cursor-pointer"
                 >
                   Ajouter au Calendrier
                 </button>

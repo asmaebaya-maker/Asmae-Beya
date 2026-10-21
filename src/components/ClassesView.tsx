@@ -16,6 +16,7 @@ interface ClassesViewProps {
   onSaveClass: (cl: Class) => void;
   onDeleteClass: (classId: string) => void;
   userRole?: string;
+  schoolLevel?: string;
 }
 
 export default function ClassesView({ 
@@ -23,25 +24,49 @@ export default function ClassesView({
   students, 
   onSaveClass, 
   onDeleteClass,
-  userRole
+  userRole,
+  schoolLevel: userSchoolLevel
 }: ClassesViewProps) {
-  
+  // Normalize user school level
+  const normUserLevel = (userSchoolLevel || "").toUpperCase();
+  const isAllLevels = normUserLevel === "ALL" || normUserLevel === "TOUS" || (userRole || "").toUpperCase() === "DIRECTEUR" || userRole === "Directeur";
+
+  const defaultInitialLevel = React.useMemo(() => {
+    if (isAllLevels) return SchoolLevel.PRIMAIRE;
+    if (normUserLevel.includes("COLLEG")) return SchoolLevel.COLLEGE;
+    if (normUserLevel.includes("LYCE")) return SchoolLevel.LYCEE;
+    if (normUserLevel.includes("MATERNEL") || normUserLevel.includes("PRESCOL")) return SchoolLevel.PRESCOLAIRE;
+    return SchoolLevel.PRIMAIRE;
+  }, [normUserLevel, isAllLevels]);
+
   // State
   const [isModalOpen, setIsModalOpen] = React.useState(false);
   const [className, setClassName] = React.useState("");
-  const [schoolLevel, setSchoolLevel] = React.useState<SchoolLevel>(SchoolLevel.PRIMAIRE);
+  const [schoolLevel, setSchoolLevel] = React.useState<SchoolLevel>(defaultInitialLevel);
+  const [feedback, setFeedback] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!isAllLevels) {
+      setSchoolLevel(defaultInitialLevel);
+    }
+  }, [defaultInitialLevel, isAllLevels]);
+
+  const showFeedback = (msg: string) => {
+    setFeedback(msg);
+    setTimeout(() => setFeedback(null), 4000);
+  };
 
   // Submit Class
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!className.trim()) {
-      alert("Veuillez saisir un nom de classe.");
+      showFeedback("Veuillez saisir un nom de classe.");
       return;
     }
 
     // Check duplicate
     if (classes.some(c => c.className.toLowerCase() === className.trim().toLowerCase())) {
-      alert("Une classe avec ce nom existe déjà.");
+      showFeedback("Une classe avec ce nom existe déjà.");
       return;
     }
 
@@ -56,36 +81,46 @@ export default function ClassesView({
     onSaveClass(newClass);
     setIsModalOpen(false);
     setClassName("");
-    alert("Classe ajoutée avec succès !");
+    showFeedback("Classe ajoutée avec succès !");
   };
 
   const handleDeleteClick = (cl: Class) => {
     const studentCount = students.filter(s => s.className === cl.className).length;
     if (studentCount > 0) {
-      alert(`Impossible d'effacer cette classe, car ${studentCount} élèves y sont rattachés. Veuillez d'abord réaffecter ces élèves.`);
+      showFeedback(`Impossible d'effacer cette classe, car ${studentCount} élèves y sont rattachés. Veuillez d'abord réaffecter ces élèves.`);
       return;
     }
 
-    if (confirm(`Voulez-vous supprimer définitivement la classe '${cl.className}' ?`)) {
+    if (window.confirm(`Voulez-vous supprimer définitivement la classe '${cl.className}' ?`)) {
       onDeleteClass(cl.classId);
+      showFeedback(`Classe '${cl.className}' supprimée avec succès.`);
     }
   };
 
-  // Compile classes with exact student count computed in real time
+  // Compile classes with exact student count computed in real time (and filtered by level if restricted)
   const augmentedClasses = React.useMemo(() => {
-    return classes.map(cl => {
-      const actualCount = students.filter(s => s.className === cl.className).length;
-      return {
-        ...cl,
-        studentCount: actualCount
-      };
-    });
-  }, [classes, students]);
+    return classes
+      .filter(cl => isAllLevels || cl.schoolLevel === defaultInitialLevel)
+      .map(cl => {
+        const actualCount = students.filter(s => s.className === cl.className).length;
+        return {
+          ...cl,
+          studentCount: actualCount
+        };
+      });
+  }, [classes, students, isAllLevels, defaultInitialLevel]);
 
   return (
     <div className="space-y-6">
       
       {/* Title Header */}
+      {feedback && (
+        <div className="p-3.5 bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 text-teal-800 dark:text-teal-300 rounded-xl text-xs font-semibold animate-in fade-in duration-200 flex items-center justify-between">
+          <span>{feedback}</span>
+          <button onClick={() => setFeedback(null)} className="text-teal-600 hover:text-teal-800 text-xs font-bold">Fermer</button>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h2 className="text-xl font-bold text-slate-800 dark:text-white leading-tight">Gestion des Classes</h2>
@@ -95,7 +130,7 @@ export default function ClassesView({
           <button
             onClick={() => setIsModalOpen(true)}
             id="btn-add-class-trigger"
-            className="flex items-center gap-1.5 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white font-semibold text-xs rounded-xl transition-all shadow-md shadow-teal-500/10 cursor-pointer"
+            className="w-full sm:w-auto min-h-[40px] flex items-center justify-center gap-1.5 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white font-semibold text-xs rounded-xl transition-all shadow-md shadow-teal-500/10 cursor-pointer"
           >
             <Plus size={16} />
             Créer une Classe
@@ -104,11 +139,11 @@ export default function ClassesView({
       </div>
 
       {/* Grid List of classes */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
         {augmentedClasses.map((cl) => {
           
           return (
-            <div key={cl.classId} className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl p-6 shadow-sm hover:border-slate-200 transition-colors flex flex-col justify-between">
+            <div key={cl.classId} className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl p-5 sm:p-6 shadow-sm hover:border-slate-200 transition-colors flex flex-col justify-between">
               
               {/* Header card info */}
               <div className="space-y-3">
@@ -127,9 +162,9 @@ export default function ClassesView({
                       onClick={() => handleDeleteClick(cl)}
                       id={`btn-delete-class-${cl.classId}`}
                       title="Supprimer la classe"
-                      className="p-1 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950 text-rose-500 hover:text-rose-700 transition-colors cursor-pointer"
+                      className="min-w-[36px] min-h-[36px] flex items-center justify-center p-2 rounded-xl hover:bg-rose-50 dark:hover:bg-rose-950 text-rose-500 hover:text-rose-700 transition-colors cursor-pointer"
                     >
-                      <Trash2 size={13} />
+                      <Trash2 size={15} />
                     </button>
                   )}
                 </div>
@@ -164,11 +199,11 @@ export default function ClassesView({
 
       {/* Modal - Create class */}
       {isModalOpen && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl w-full max-w-sm shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 border border-slate-100 dark:border-slate-800">
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 z-50 overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl w-full max-w-sm shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 border border-slate-100 dark:border-slate-800 my-auto max-h-[92vh] overflow-y-auto">
             
             {/* Modal Header */}
-            <div className="flex justify-between items-center px-6 py-4 border-b border-slate-100 dark:border-slate-800">
+            <div className="flex justify-between items-center px-5 sm:px-6 py-4 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-2">
                 <NotebookTabs size={18} className="text-teal-600" />
                 <h3 className="font-bold text-slate-800 dark:text-white text-sm">
@@ -177,14 +212,14 @@ export default function ClassesView({
               </div>
               <button 
                 onClick={() => setIsModalOpen(false)}
-                className="p-1 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 text-slate-400 hover:text-slate-600 rounded-lg"
+                className="p-1.5 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
               >
                 <X size={16} />
               </button>
             </div>
 
             {/* Form list */}
-            <form onSubmit={handleFormSubmit} className="p-6 space-y-4">
+            <form onSubmit={handleFormSubmit} className="p-5 sm:p-6 space-y-4">
               
               <div className="space-y-1">
                 <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Nom de la classe *</label>
@@ -194,7 +229,7 @@ export default function ClassesView({
                   placeholder="Ex: CP - Olivier, 3ème - B, etc."
                   value={className}
                   onChange={(e) => setClassName(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-1 focus:ring-teal-500 dark:bg-slate-950 dark:text-white"
+                  className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-1 focus:ring-teal-500 dark:bg-slate-950 dark:text-white"
                 />
               </div>
 
@@ -202,13 +237,22 @@ export default function ClassesView({
                 <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Cycle de rattachement *</label>
                 <select
                   value={schoolLevel}
+                  disabled={!isAllLevels}
                   onChange={(e) => setSchoolLevel(e.target.value as SchoolLevel)}
-                  className="w-full px-3 py-1.5 text-xs border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-1 focus:ring-teal-500 dark:bg-slate-950 dark:text-gray-300"
+                  className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-1 focus:ring-teal-500 dark:bg-slate-950 dark:text-gray-300 disabled:opacity-75 disabled:cursor-not-allowed font-semibold"
                 >
-                  <option value={SchoolLevel.PRESCOLAIRE}>Préscolaire</option>
-                  <option value={SchoolLevel.PRIMAIRE}>Primaire</option>
-                  <option value={SchoolLevel.COLLEGE}>Collège</option>
-                  <option value={SchoolLevel.LYCEE}>Lycée</option>
+                  {isAllLevels ? (
+                    <>
+                      <option value={SchoolLevel.PRESCOLAIRE}>Préscolaire</option>
+                      <option value={SchoolLevel.PRIMAIRE}>Primaire</option>
+                      <option value={SchoolLevel.COLLEGE}>Collège</option>
+                      <option value={SchoolLevel.LYCEE}>Lycée</option>
+                    </>
+                  ) : (
+                    <option value={defaultInitialLevel}>
+                      {defaultInitialLevel} (Votre niveau d'affectation)
+                    </option>
+                  )}
                 </select>
               </div>
 
@@ -216,13 +260,13 @@ export default function ClassesView({
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="flex-1 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg text-center cursor-pointer"
+                  className="flex-1 min-h-[44px] flex items-center justify-center py-2 px-3 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl text-center cursor-pointer"
                 >
                   Annuler
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-1.5 text-xs font-semibold text-white bg-teal-600 hover:bg-teal-700 rounded-lg text-center shadow-md shadow-teal-500/10 cursor-pointer"
+                  className="flex-1 min-h-[44px] flex items-center justify-center py-2 px-3 text-xs font-bold text-white bg-teal-600 hover:bg-teal-700 rounded-xl text-center shadow-md shadow-teal-500/10 cursor-pointer"
                 >
                   Créer la classe
                 </button>

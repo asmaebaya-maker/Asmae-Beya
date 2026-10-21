@@ -28,34 +28,62 @@ interface TeacherDashboardViewProps {
   classes: Class[];
   attendance: Attendance[];
   setActiveTab: (tab: string) => void;
+  userName?: string;
+  schoolLevel?: string;
+  userSubject?: string;
 }
 
 export default function TeacherDashboardView({
   students,
   classes,
   attendance,
-  setActiveTab
+  setActiveTab,
+  userName,
+  schoolLevel,
+  userSubject
 }: TeacherDashboardViewProps) {
   const todayStr = React.useMemo(() => new Date().toISOString().split('T')[0], []);
 
-  // Emploi du temps programmé (Exemple représentatif de séances pour l'enseignant)
-  const scheduledSessions = [
-    { time: "08h30 - 10h30", subject: "Mathématiques & Numération", className: classes[0]?.className || "CE1 A", room: "Salle 12" },
-    { time: "10h30 - 12h30", subject: "Sciences & Découverte", className: classes[1]?.className || "CE2 B", room: "Labo 1" },
-    { time: "14h30 - 16h30", subject: "Français & Expression Écrite", className: classes[2]?.className || "CM1 A", room: "Salle 14" },
-  ];
+  // Emploi du temps personnalisé selon la matière et les classes réelles de l'enseignant
+  const scheduledSessions = React.useMemo(() => {
+    const subjectTitle = userSubject || "Cours principal";
+    if (classes.length === 0) {
+      return [
+        { time: "08h30 - 09h20", subject: `${subjectTitle} (Séance 1)`, className: "Aucune classe assignée", room: "Salle 12" }
+      ];
+    }
+    const defaultTimes = [
+      "08h30 - 09h20",
+      "09h20 - 10h10",
+      "10h20 - 11h15",
+      "11h15 - 12h00",
+      "12h50 - 13h30",
+      "13h30 - 14h30",
+      "14h30 - 15h15",
+      "15h15 - 16h00"
+    ];
+    const defaultRooms = ["Salle 12", "Salle 14", "Labo Sciences", "Salle Informatique"];
+    
+    return classes.slice(0, 4).map((c, idx) => ({
+      time: defaultTimes[idx % defaultTimes.length],
+      subject: `${subjectTitle} - Cours & Suivi`,
+      className: c.className,
+      room: defaultRooms[idx % defaultRooms.length]
+    }));
+  }, [classes, userSubject]);
 
   // Calculs statistiques spécifiques (5. Consulter des statistiques)
   const teacherStats = React.useMemo(() => {
-    const totalRecords = attendance.length;
+    const evaluatedRecords = attendance.filter(a => a.status !== AttendanceStatus.NOT_RECORDED);
+    const totalRecords = evaluatedRecords.length;
     if (totalRecords === 0) {
-      return { rate: 100, absByClass: [], topAbsentees: [] };
+      return { rate: 0, absByClass: [], topAbsentees: [] };
     }
 
-    const presentOrLate = attendance.filter(a => a.status === AttendanceStatus.PRESENT || a.status === AttendanceStatus.RETARD).length;
+    const presentOrLate = evaluatedRecords.filter(a => a.status === AttendanceStatus.PRESENT || a.status === AttendanceStatus.RETARD).length;
     const rate = Math.round((presentOrLate / totalRecords) * 100);
 
-    // Nombre d'absences par classe
+    // Nombre d'absences par classe (absences réelles)
     const absLogs = attendance.filter(a => a.status === AttendanceStatus.ABSENT || a.status === AttendanceStatus.UNJUSTIFIED);
     const classMap: { [key: string]: number } = {};
     classes.forEach(c => { classMap[c.className] = 0; });
@@ -88,15 +116,26 @@ export default function TeacherDashboardView({
     <div className="space-y-8">
       
       {/* Upper Welcome Banner */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-emerald-600 text-white p-6 rounded-2xl shadow-md">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-emerald-600 text-white p-4 sm:p-6 rounded-2xl shadow-md">
         <div>
           <div className="flex items-center gap-2">
             <Sparkles size={20} className="text-emerald-200" />
-            <h2 className="text-xl font-bold tracking-tight">Espace Pédagogique Enseignant</h2>
+            <h2 className="text-xl font-bold tracking-tight">
+              {userName ? `Bienvenue, ${userName}` : "Espace Pédagogique Enseignant"}
+            </h2>
           </div>
-          <p className="text-emerald-100 text-sm mt-1">
-            Tableau de bord restreint aux fonctionnalités d'appel, de modification et de suivi de vos classes.
-          </p>
+          <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs text-emerald-100">
+            {userSubject && (
+              <span className="font-bold bg-white text-emerald-800 px-2.5 py-0.5 rounded-md shadow-xs">
+                Matière : {userSubject}
+              </span>
+            )}
+            <span className="font-semibold bg-emerald-700/80 px-2.5 py-0.5 rounded-md border border-emerald-500 text-white">
+              Niveau : {schoolLevel === "ALL" ? "Tous les établissements" : (schoolLevel || "Primaire")}
+            </span>
+            <span>•</span>
+            <span>{classes.length} classe(s) assignée(s)</span>
+          </div>
         </div>
         <div className="flex items-center gap-2 px-3.5 py-1.5 bg-emerald-700/60 rounded-xl border border-emerald-500 text-xs font-semibold">
           <Clock size={15} />
@@ -105,10 +144,10 @@ export default function TeacherDashboardView({
       </div>
 
       {/* 1. Consulter son emploi du temps */}
-      <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+      <div className="bg-white dark:bg-slate-900 p-4 sm:p-6 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3 gap-2">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-teal-50 dark:bg-teal-950/50 text-teal-600 dark:text-teal-400 rounded-lg">
+            <div className="p-2 bg-teal-50 dark:bg-teal-950/50 text-teal-600 dark:text-teal-400 rounded-lg shrink-0">
               <BookOpen size={18} />
             </div>
             <div>
@@ -116,7 +155,7 @@ export default function TeacherDashboardView({
               <p className="text-xs text-slate-400">Voir les cours programmés. Sélectionner une classe et une séance.</p>
             </div>
           </div>
-          <span className="text-xs font-bold text-teal-600 bg-teal-50 dark:bg-teal-950/40 px-2.5 py-1 rounded-full">
+          <span className="text-xs font-bold text-teal-600 bg-teal-50 dark:bg-teal-950/40 px-2.5 py-1 rounded-full shrink-0">
             3 séances aujourd'hui
           </span>
         </div>
@@ -134,10 +173,10 @@ export default function TeacherDashboardView({
               </div>
               <button
                 onClick={() => setActiveTab("appel")}
-                className="mt-4 w-full py-2 px-3 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                className="mt-4 w-full min-h-[40px] py-2.5 px-3 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <span>Sélectionner & Faire l'appel</span>
-                <ArrowRight size={13} />
+                <ArrowRight size={14} />
               </button>
             </div>
           ))}
@@ -145,10 +184,10 @@ export default function TeacherDashboardView({
       </div>
 
       {/* Actions Rapides (2. Faire l'appel, 3. Modifier un appel, 4. Historique) */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
         
         {/* 2. Faire l'appel */}
-        <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm flex flex-col justify-between hover:border-teal-400 transition-colors">
+        <div className="bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm flex flex-col justify-between hover:border-teal-400 transition-colors">
           <div>
             <div className="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950/50 text-teal-600 dark:text-teal-400 flex items-center justify-center mb-4">
               <CheckSquare size={20} />
@@ -162,7 +201,7 @@ export default function TeacherDashboardView({
           </div>
           <button
             onClick={() => setActiveTab("appel")}
-            className="mt-6 w-full py-2.5 px-4 bg-teal-50 dark:bg-teal-950/40 hover:bg-teal-600 hover:text-white text-teal-700 dark:text-teal-300 font-bold rounded-xl text-xs flex items-center justify-center gap-2 border border-teal-200 dark:border-teal-800 transition-all cursor-pointer"
+            className="mt-6 w-full min-h-[44px] py-2.5 px-4 bg-teal-50 dark:bg-teal-950/40 hover:bg-teal-600 hover:text-white text-teal-700 dark:text-teal-300 font-bold rounded-xl text-xs flex items-center justify-center gap-2 border border-teal-200 dark:border-teal-800 transition-all cursor-pointer"
           >
             <span>Ouvrir la Feuille d'Appel</span>
             <ArrowRight size={14} />
@@ -170,7 +209,7 @@ export default function TeacherDashboardView({
         </div>
 
         {/* 3. Modifier un appel */}
-        <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm flex flex-col justify-between hover:border-amber-400 transition-colors">
+        <div className="bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm flex flex-col justify-between hover:border-amber-400 transition-colors">
           <div>
             <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center mb-4">
               <Edit3 size={20} />
@@ -184,7 +223,7 @@ export default function TeacherDashboardView({
           </div>
           <button
             onClick={() => setActiveTab("appel")}
-            className="mt-6 w-full py-2.5 px-4 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-600 hover:text-white text-amber-700 dark:text-amber-300 font-bold rounded-xl text-xs flex items-center justify-center gap-2 border border-amber-200 dark:border-amber-800 transition-all cursor-pointer"
+            className="mt-6 w-full min-h-[44px] py-2.5 px-4 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-600 hover:text-white text-amber-700 dark:text-amber-300 font-bold rounded-xl text-xs flex items-center justify-center gap-2 border border-amber-200 dark:border-amber-800 transition-all cursor-pointer"
           >
             <span>Corriger un Appel Récent</span>
             <ArrowRight size={14} />
@@ -192,7 +231,7 @@ export default function TeacherDashboardView({
         </div>
 
         {/* 4. Consulter l'historique des absences */}
-        <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm flex flex-col justify-between hover:border-indigo-400 transition-colors">
+        <div className="bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm flex flex-col justify-between hover:border-indigo-400 transition-colors">
           <div>
             <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mb-4">
               <History size={20} />
@@ -206,7 +245,7 @@ export default function TeacherDashboardView({
           </div>
           <button
             onClick={() => setActiveTab("history")}
-            className="mt-6 w-full py-2.5 px-4 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-600 hover:text-white text-indigo-700 dark:text-indigo-300 font-bold rounded-xl text-xs flex items-center justify-center gap-2 border border-indigo-200 dark:border-indigo-800 transition-all cursor-pointer"
+            className="mt-6 w-full min-h-[44px] py-2.5 px-4 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-600 hover:text-white text-indigo-700 dark:text-indigo-300 font-bold rounded-xl text-xs flex items-center justify-center gap-2 border border-indigo-200 dark:border-indigo-800 transition-all cursor-pointer"
           >
             <span>Consulter les Registres</span>
             <ArrowRight size={14} />
@@ -216,7 +255,7 @@ export default function TeacherDashboardView({
       </div>
 
       {/* 5. Consulter des statistiques */}
-      <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-6">
+      <div className="bg-white dark:bg-slate-900 p-4 sm:p-6 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-6">
         <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
           <h3 className="font-bold text-slate-800 dark:text-white text-base flex items-center gap-2">
             <TrendingUp size={18} className="text-teal-600" />

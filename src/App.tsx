@@ -5,11 +5,13 @@ import {
   listenToAttendance, 
   listenToSettings, 
   listenToNotifications,
+  listenToJustifications,
   dbSaveClass,
   dbDeleteClass,
   dbSaveStudent,
   dbDeleteStudent,
   dbSaveAttendance,
+  dbSaveAttendanceBatch,
   dbSaveSettings,
   dbAddNotification,
   dbSaveJustification,
@@ -24,7 +26,9 @@ import {
   Notification, 
   Justification, 
   Role, 
-  AttendanceStatus 
+  AttendanceStatus,
+  normalizeLevel,
+  isLevelAllowed
 } from "./types";
 
 // Import custom views
@@ -41,6 +45,7 @@ import CommunicationView from "./components/CommunicationView";
 import CalendarView from "./components/CalendarView";
 import SettingsView from "./components/SettingsView";
 import DirectorView from "./components/DirectorView";
+import UsersManagementView from "./components/UsersManagementView";
 
 export default function App() {
   
@@ -53,14 +58,24 @@ export default function App() {
     phone: "+212 537 123 456",
     email: "contact@gsgenerationsfutures.ma",
     address: "Hay Riad, Rabat, Maroc",
-    academicYear: "2025-2026",
+    academicYear: "2026 / 2027",
     darkMode: true
   });
   const [notifications, setNotifications] = React.useState<Notification[]>([]);
   const [justifications, setJustifications] = React.useState<Justification[]>([]);
 
-  // Navigation states
-  const [activeTab, setActiveTab] = React.useState("dashboard");
+  // Navigation states with persistence to prevent unexpected resets
+  const [activeTab, setActiveTabState] = React.useState<string>(() => {
+    const saved = localStorage.getItem("gsgf_active_tab");
+    if (saved) return saved;
+    const r = localStorage.getItem("gsgf_current_user_role");
+    return r === "Directeur" ? "directeur" : "dashboard";
+  });
+
+  const setActiveTab = React.useCallback((tab: string) => {
+    localStorage.setItem("gsgf_active_tab", tab);
+    setActiveTabState(tab);
+  }, []);
 
   // User States (Initialized from local cache to sustain sessions)
   const [userEmail, setUserEmail] = React.useState<string>(() => localStorage.getItem("gsgf_current_user_email") || "");
@@ -68,6 +83,29 @@ export default function App() {
   const [userRole, setUserRole] = React.useState<Role | null>(() => {
     const r = localStorage.getItem("gsgf_current_user_role");
     return r ? (r as Role) : null;
+  });
+  const [userLevel, setUserLevel] = React.useState<string>(() => localStorage.getItem("gsgf_current_user_level") || "ALL");
+  const [userSubject, setUserSubject] = React.useState<string>(() => {
+    try {
+      const raw = localStorage.getItem("gsgf_user_data");
+      if (raw) {
+        const u = JSON.parse(raw);
+        if (u.subject) return u.subject;
+      }
+    } catch {}
+    return localStorage.getItem("gsgf_current_user_subject") || "";
+  });
+  const [userAssignedClasses, setUserAssignedClasses] = React.useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem("gsgf_user_data");
+      if (raw) {
+        const u = JSON.parse(raw);
+        if (Array.isArray(u.assignedClasses)) return u.assignedClasses;
+      }
+      const rawCl = localStorage.getItem("gsgf_current_user_classes");
+      if (rawCl) return JSON.parse(rawCl);
+    } catch {}
+    return [];
   });
 
   // Real-time Firestore Subscriptions
@@ -79,9 +117,7 @@ export default function App() {
     const unsubAttendance = listenToAttendance(setAttendance);
     const unsubSettings = listenToSettings(setSettings);
     const unsubNotifications = listenToNotifications(setNotifications);
-
-    // Initial load for justifications (Local only bypass rule fallback)
-    setJustifications(getLocalData<Justification[]>("gsgf_justifications", []));
+    const unsubJustifications = listenToJustifications(setJustifications);
 
     return () => {
       unsubStudents();
@@ -89,34 +125,63 @@ export default function App() {
       unsubAttendance();
       unsubSettings();
       unsubNotifications();
+      unsubJustifications();
     };
   }, [userRole]);
 
   // Auth actions
-  const handleLoginSuccess = (email: string, name: string, role: Role) => {
+  const handleLoginSuccess = (
+    email: string, 
+    name: string, 
+    role: Role, 
+    schoolLevel?: string,
+    token?: string,
+    subject?: string,
+    assignedClasses?: string[]
+  ) => {
+    const assignedLevel = schoolLevel || (role === Role.DIRECTEUR ? "ALL" : "PRIMAIRE");
     localStorage.setItem("gsgf_current_user_email", email);
     localStorage.setItem("gsgf_current_user_name", name);
     localStorage.setItem("gsgf_current_user_role", role);
+    localStorage.setItem("gsgf_current_user_level", assignedLevel);
+    if (subject) {
+      localStorage.setItem("gsgf_current_user_subject", subject);
+    } else {
+      localStorage.removeItem("gsgf_current_user_subject");
+    }
+    if (assignedClasses && assignedClasses.length > 0) {
+      localStorage.setItem("gsgf_current_user_classes", JSON.stringify(assignedClasses));
+    } else {
+      localStorage.removeItem("gsgf_current_user_classes");
+    }
     
     setUserEmail(email);
     setUserName(name);
     setUserRole(role);
+    setUserLevel(assignedLevel);
+    setUserSubject(subject || "");
+    setUserAssignedClasses(assignedClasses || []);
     
-    if (role === Role.DIRECTEUR) {
-      setActiveTab("directeur");
-    } else {
-      setActiveTab("dashboard");
-    }
+    setActiveTab("dashboard");
   };
 
   const handleLogout = () => {
+    localStorage.removeItem("gsgf_auth_token");
+    localStorage.removeItem("gsgf_user_data");
     localStorage.removeItem("gsgf_current_user_email");
     localStorage.removeItem("gsgf_current_user_name");
     localStorage.removeItem("gsgf_current_user_role");
+    localStorage.removeItem("gsgf_current_user_level");
+    localStorage.removeItem("gsgf_current_user_subject");
+    localStorage.removeItem("gsgf_current_user_classes");
+    localStorage.removeItem("gsgf_active_tab");
     
     setUserEmail("");
     setUserName("");
     setUserRole(null);
+    setUserLevel("ALL");
+    setUserSubject("");
+    setUserAssignedClasses([]);
   };
 
   // State mutation wrappers linking to database
@@ -144,24 +209,83 @@ export default function App() {
   };
 
   const handleSaveAttendanceBatch = async (batch: Attendance[]) => {
-    for (const item of batch) {
-      await dbSaveAttendance(item);
-      
-      // Automatic trigger parent alert notification if item is absent and settings allow
-      if (item.status === AttendanceStatus.ABSENT && settings.darkMode !== false) {
-        // Build automated SMS outline
-        const autoSms: Notification = {
-          notificationId: `sms_auto_${Date.now()}_${item.studentId}`,
-          title: `SMS automatique envoyé au parent d'élève ${item.studentName}`,
-          message: `Cher tuteur,\n\nNous vous informons de l'absence injustifiée de votre enfant ${item.studentName} ce jour. Merci de régulariser sa situation auprès de l'école.\n\nLa Direction GSGF.`,
+    // Save batch at once using dbSaveAttendanceBatch to prevent duplicates and network congestion
+    await dbSaveAttendanceBatch(batch);
+    
+    // Real data from storage
+    const updatedAttendance = getLocalData<Attendance[]>("gsgf_attendance", []);
+    const existingNotifs = getLocalData<Notification[]>("gsgf_notifications", []);
+    const threshold = settings.absenceAlertThreshold || 3;
+
+    // 1. Alert for incomplete roll call (appels non terminés)
+    const unrecordedInBatch = batch.filter(item => item.status === AttendanceStatus.NOT_RECORDED);
+    if (unrecordedInBatch.length > 0 && batch[0]) {
+      const incompleteTitle = `Appel incomplet - ${batch[0].className} (Séance ${batch[0].session || 1})`;
+      const alreadyAlerted = existingNotifs.some(n => n.title === incompleteTitle && n.date.startsWith(batch[0].date));
+      if (!alreadyAlerted) {
+        const notif: Notification = {
+          notificationId: `notif_incomp_${Date.now()}_${batch[0].className}_s${batch[0].session || 1}`,
+          title: incompleteTitle,
+          message: `L'appel du ${batch[0].date} pour la séance ${batch[0].session || 1} (${batch[0].className}) compte ${unrecordedInBatch.length} élève(s) non saisi(s). L'appel demeure incomplet.`,
           date: new Date().toISOString(),
-          sentToEmail: item.studentId,
-          type: "sms"
+          type: "system"
         };
-        await dbAddNotification(autoSms);
+        await dbAddNotification(notif);
       }
     }
-    // Update local set state
+
+    // 2. Alert for absent students based on real absence events
+    for (const item of batch) {
+      if (item.status === AttendanceStatus.ABSENT || item.status === AttendanceStatus.UNJUSTIFIED) {
+        const sessionNum = item.session || 1;
+        const alertSessionTitle = `Alerte Absence - ${item.studentName} (Séance ${sessionNum})`;
+        
+        // Prevent duplicate alerts for the same student + date + session
+        const alreadySentForSession = existingNotifs.some(
+          n => n.sentToEmail === item.studentId && n.title === alertSessionTitle && n.date.startsWith(item.date)
+        );
+
+        if (!alreadySentForSession && settings.automaticAlerts !== false) {
+          const autoSms: Notification = {
+            notificationId: `sms_auto_${Date.now()}_${item.studentId}_s${sessionNum}`,
+            title: alertSessionTitle,
+            message: `Cher tuteur,\n\nNous vous informons de l'absence de votre enfant ${item.studentName} en séance ${sessionNum} le ${item.date}. Merci de contacter la vie scolaire.\n\nLa Direction GSGF.`,
+            date: new Date().toISOString(),
+            sentToEmail: item.studentId,
+            type: "sms"
+          };
+          await dbAddNotification(autoSms);
+        }
+
+        // 3. Alert for exceeding threshold (plusieurs absences non justifiées)
+        const studentAbsences = updatedAttendance.filter(
+          a => a.studentId === item.studentId && 
+               (a.status === AttendanceStatus.ABSENT || a.status === AttendanceStatus.UNJUSTIFIED) && 
+               !a.isJustified
+        );
+        const totalUnjustifiedCount = studentAbsences.length;
+
+        if (totalUnjustifiedCount >= threshold) {
+          const thresholdTitle = `Seuil d'absences dépassé (${totalUnjustifiedCount} abs.) : ${item.studentName}`;
+          const alreadyAlertedThreshold = existingNotifs.some(
+            n => n.sentToEmail === item.studentId && n.title.startsWith("Seuil d'absences dépassé") && n.date.startsWith(item.date)
+          );
+          if (!alreadyAlertedThreshold) {
+            const thresholdNotif: Notification = {
+              notificationId: `notif_thresh_${Date.now()}_${item.studentId}`,
+              title: thresholdTitle,
+              message: `L'élève ${item.studentName} (${item.className}) totalise ${totalUnjustifiedCount} absences non justifiées (seuil d'alerte : ${threshold}). Entretien de régularisation requis.`,
+              date: new Date().toISOString(),
+              sentToEmail: item.studentId,
+              type: "system"
+            };
+            await dbAddNotification(thresholdNotif);
+          }
+        }
+      }
+    }
+
+    // Refresh state
     setAttendance(getLocalData<Attendance[]>("gsgf_attendance", []));
     setNotifications(getLocalData<Notification[]>("gsgf_notifications", []));
   };
@@ -191,71 +315,136 @@ export default function App() {
 
   // Define screens router mapper
   const renderActiveScreen = () => {
+    const normRole = (userRole || "").toUpperCase();
+    const isDirecteur = normRole === "DIRECTEUR" || userRole === "Directeur";
+    const isResponsable = normRole === "RESPONSABLE";
+
+    // Enforce Level Isolation for non-director accounts (College teacher only sees College, Primary only Primary)
+    const normUserLevel = normalizeLevel(userLevel);
+    const isAllLevels = isDirecteur || normUserLevel === "ALL" || normUserLevel === "TOUS";
+
+    // Strictly scoped data based on user level and teacher assignments:
+    let scopedClasses = isAllLevels 
+      ? classes 
+      : classes.filter(c => normalizeLevel(c.schoolLevel) === normUserLevel);
+
+    if (!isDirecteur && normRole === "ENSEIGNANT" && userAssignedClasses && userAssignedClasses.length > 0) {
+      scopedClasses = scopedClasses.filter(c => 
+        userAssignedClasses.includes(c.className) || 
+        userAssignedClasses.includes(c.classId)
+      );
+    }
+
+    const scopedClassNames = new Set(scopedClasses.map(c => c.className));
+    const scopedStudents = (isAllLevels && (!userAssignedClasses || userAssignedClasses.length === 0))
+      ? students 
+      : students.filter(s => scopedClassNames.has(s.className));
+
+    const scopedStudentIds = new Set(scopedStudents.map(s => s.studentId));
+
+    const scopedAttendance = isAllLevels
+      ? attendance
+      : attendance.filter(a => {
+          if (a.schoolLevel && normalizeLevel(a.schoolLevel) === normUserLevel && (!userAssignedClasses || userAssignedClasses.length === 0)) return true;
+          if (a.studentId && scopedStudentIds.has(a.studentId)) return true;
+          if (a.className && scopedClassNames.has(a.className)) return true;
+          return false;
+        });
+
+    const scopedJustifications = isAllLevels
+      ? justifications
+      : justifications.filter(j => scopedStudentIds.has(j.studentId));
+
     switch (activeTab) {
       case "dashboard":
         return (
           <DashboardView 
-            students={students} 
-            classes={classes} 
-            attendance={attendance} 
+            students={scopedStudents} 
+            classes={scopedClasses} 
+            attendance={scopedAttendance} 
             notifications={notifications}
             userRole={userRole}
+            userName={userName}
+            schoolLevel={userLevel}
+            userSubject={userSubject}
             setActiveTab={setActiveTab}
           />
         );
       case "directeur":
+        if (!isDirecteur) {
+          return <div className="p-6 text-slate-500 dark:text-slate-400 font-medium">Cette section est réservée exclusivement au Directeur de l'établissement.</div>;
+        }
         return (
           <DirectorView 
             students={students}
             classes={classes}
             attendance={attendance}
+            notifications={notifications}
             onUploadJustification={handleUploadJustification}
+            userRole={userRole}
           />
+        );
+      case "users":
+        if (!isDirecteur) {
+          return <div className="p-6 text-slate-500 dark:text-slate-400 font-medium">Cette section est réservée exclusivement au Directeur de l'établissement.</div>;
+        }
+        return (
+          <UsersManagementView classes={classes} />
         );
       case "students":
         return (
           <StudentsView 
-            students={students} 
-            classes={classes} 
+            students={scopedStudents} 
+            classes={scopedClasses} 
             onSaveStudent={handleSaveStudent}
             onDeleteStudent={handleDeleteStudent}
             userRole={userRole}
+            schoolLevel={userLevel}
           />
         );
       case "classes":
         return (
           <ClassesView 
-            classes={classes} 
-            students={students} 
+            classes={scopedClasses} 
+            students={scopedStudents} 
             onSaveClass={handleSaveClass}
             onDeleteClass={handleDeleteClass}
             userRole={userRole}
+            schoolLevel={userLevel}
           />
         );
       case "appel":
+        if (normRole === "SURVEILLANT" || userRole === "Surveillant") {
+          return <div className="p-6 text-slate-500 dark:text-slate-400 font-medium">Cette section n'est pas autorisée pour votre rôle.</div>;
+        }
         return (
           <AttendanceView 
-            students={students} 
-            classes={classes} 
+            students={scopedStudents} 
+            classes={scopedClasses} 
+            attendance={scopedAttendance}
             onSaveAttendanceBatch={handleSaveAttendanceBatch}
             userName={userName}
             userRole={userRole}
+            schoolLevel={userLevel}
+            userSubject={userSubject}
           />
         );
       case "history":
         return (
           <HistoryView 
-            attendance={attendance} 
-            students={students} 
-            classes={classes} 
+            attendance={scopedAttendance} 
+            students={scopedStudents} 
+            classes={scopedClasses} 
             userRole={userRole}
+            schoolLevel={userLevel}
           />
         );
       case "justifications":
         return (
           <JustificationsView 
-            justifications={justifications} 
-            students={students} 
+            justifications={scopedJustifications} 
+            students={scopedStudents} 
+            attendance={scopedAttendance}
             onUploadJustification={handleUploadJustification}
             userRole={userRole}
           />
@@ -263,24 +452,34 @@ export default function App() {
       case "reports":
         return (
           <ReportsView 
-            students={students} 
-            classes={classes} 
-            attendance={attendance} 
+            students={scopedStudents} 
+            classes={scopedClasses} 
+            attendance={scopedAttendance} 
             userRole={userRole}
+            schoolLevel={userLevel}
           />
         );
       case "communication":
         return (
           <CommunicationView 
-            students={students} 
+            students={scopedStudents} 
+            classes={scopedClasses} 
             notifications={notifications} 
             onAddNotification={handleAddNotification}
             userRole={userRole}
+            schoolLevel={userLevel}
+            onSaveStudent={handleSaveStudent}
           />
         );
       case "calendar":
+        if (normRole === "ENSEIGNANT" || userRole === "Enseignant") {
+          return <div className="p-6 text-slate-500 dark:text-slate-400 font-medium">Cette section n'est pas disponible pour les enseignants.</div>;
+        }
         return <CalendarView />;
       case "settings":
+        if (!isDirecteur) {
+          return <div className="p-6 text-slate-500 dark:text-slate-400 font-medium">Cette section est réservée exclusivement au Directeur de l'établissement.</div>;
+        }
         return (
           <SettingsView 
             settings={settings} 
@@ -294,7 +493,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex min-h-screen bg-slate-50 dark:bg-slate-950 font-sans transition-colors antialiased">
+    <div className="flex flex-col md:flex-row min-h-screen min-h-[100dvh] w-full max-w-full overflow-x-hidden bg-slate-50 dark:bg-slate-950 font-sans transition-colors antialiased">
       
       {/* Sidebar navigation panel */}
       <Sidebar 
@@ -303,34 +502,39 @@ export default function App() {
         userRole={userRole} 
         userName={userName} 
         userEmail={userEmail} 
+        schoolLevel={userLevel}
+        userSubject={userSubject}
         onLogout={handleLogout}
         darkMode={true}
       />
 
       {/* Main app panel wrapper */}
-      <main className="flex-1 min-w-0 flex flex-col min-h-screen relative">
+      <main className="flex-1 min-w-0 w-full max-w-full flex flex-col min-h-screen md:h-screen md:overflow-hidden relative overflow-x-hidden">
         
-        {/* Nice responsive sticky top bar with quick user settings */}
-        <header className="sticky top-0 bg-white/70 dark:bg-slate-950/70 backdrop-blur-md border-b border-slate-100 dark:border-slate-900 px-8 py-4 flex items-center justify-between z-30">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-black text-slate-800 dark:text-white uppercase tracking-wider">
+        {/* Responsive top bar with quick user settings */}
+        <header className="md:sticky md:top-0 bg-white/80 dark:bg-slate-950/80 backdrop-blur-md border-b border-slate-100 dark:border-slate-900 px-3.5 sm:px-6 md:px-8 py-2 sm:py-3.5 flex items-center justify-between z-30 shadow-2xs shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-xs font-black text-slate-800 dark:text-white uppercase tracking-wider truncate">
               {settings.schoolName}
             </span>
-            <span className="hidden sm:inline px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-500">
+            <span className="hidden sm:inline px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-500 shrink-0">
               {settings.academicYear}
             </span>
           </div>
 
-          <div className="flex items-center gap-4 text-xs font-semibold text-slate-600 dark:text-slate-300">
-            <span className="hidden sm:inline">Connecté en tant que: <span className="font-extrabold text-slate-800 dark:text-white capitalize">{userName}</span></span>
-            <span className="px-2 py-0.5 rounded text-[9px] font-black uppercase text-teal-700 bg-teal-50 dark:bg-teal-950 dark:text-teal-400 tracking-wider">
+          <div className="flex items-center gap-2 sm:gap-4 text-xs font-semibold text-slate-600 dark:text-slate-300 shrink-0">
+            <span className="hidden md:inline">
+              Connecté en tant que: <span className="font-extrabold text-slate-800 dark:text-white capitalize">{userName}</span>
+              {userSubject && <span className="ml-1 text-teal-600 dark:text-teal-400 font-bold">({userSubject})</span>}
+            </span>
+            <span className="px-2 py-0.5 rounded text-[9px] font-black uppercase text-teal-700 bg-teal-50 dark:bg-teal-950 dark:text-teal-400 border border-teal-200/50 dark:border-teal-800/50 tracking-wider">
               {userRole}
             </span>
           </div>
         </header>
 
-        {/* Routed dynamic body */}
-        <div className="flex-1 p-8 overflow-y-auto max-w-7xl w-full mx-auto pb-16">
+        {/* Routed dynamic body with enhanced mobile vertical scrolling */}
+        <div className="flex-1 p-3 sm:p-5 md:p-8 overflow-y-auto max-w-7xl w-full mx-auto pb-32 sm:pb-20 overscroll-y-contain">
           {renderActiveScreen()}
         </div>
 

@@ -1,0 +1,56 @@
+[LOG] [08/10/2026 05:53:00] [Par: Système/Admin] Action: Sauvegarde Élève - Infos: Élève beya بيا (Classe: CP - Cactus) enregistré.
+[LOG] [08/10/2026 06:27:16] [Par: Anonyme] Action: Connexion Échouée - Infos: Tentative de connexion avec email : asmae@gsgf.ma
+[LOG] [08/10/2026 06:27:16] [Par: Anonyme] Action: Connexion Échouée - Infos: Tentative de connexion avec email : directeur@gsgf.ma
+[LOG] [08/10/2026 06:27:39] [Par: Anonyme] Action: Connexion Échouée - Infos: Tentative de connexion avec email : asmae@gsgf.ma
+[LOG] [08/10/2026 06:27:39] [Par: Anonyme] Action: Connexion Échouée - Infos: Tentative de connexion avec email : prof.college@gsgf.ma
+[LOG] [08/10/2026 06:27:39] [Par: Anonyme] Action: Connexion Échouée - Infos: Tentative de connexion avec email : prof.lycee@gsgf.ma
+[LOG] [08/10/2026 06:27:39] [Par: Mohammed EL KHOUAJA] Action: Connexion - Infos: Authentification réussie via Fallback Local DB.
+[LOG] [08/10/2026 06:28:25] [Par: Asmae Baya] Action: Connexion - Infos: Connexion réussie (ENSEIGNANT - PRIMAIRE).
+[LOG] [08/10/2026 06:28:25] [Par: Prof. Karim Tazi] Action: Connexion - Infos: Connexion réussie (ENSEIGNANT - COLLEGE).
+[LOG] [08/10/2026 06:28:25] [Par: Prof. Leila Mansouri] Action: Connexion - Infos: Connexion réussie (ENSEIGNANT - LYCEE).
+[LOG] [08/10/2026 06:28:25] [Par: Mohammed EL KHOUAJA] Action: Connexion - Infos: Connexion réussie (DIRECTEUR - ALL).
+[LOG] [08/10/2026 08:42:33] [Par: Asmae Baya] Action: Connexion - Infos: Connexion réussie (ENSEIGNANT - PRIMAIRE).
+[LOG] [08/10/2026 08:43:24] [Par: Anonyme] Action: Connexion Échouée - Infos: Tentative de connexion échouée pour : asmae.baya@gmail.com
+[LOG] [08/10/2026 08:45:07] [Par: Anonyme] Action: Connexion Échouée - Infos: Tentative de connexion échouée pour : asmae.baya@gmail.com
+[LOG] [08/10/2026 08:45:28] [Par: Asmae Baya] Action: Connexion - Infos: Connexion réussie (DIRECTEUR - ALL).
+[LOG] [08/10/2026 14:43:03] [Par: Asmae Baya] Action: Création Utilisateur - Infos: Compte créé pour Beya Asmae (ENSEIGNANT - PRIMAIRE)
+[LOG] [08/10/2026 14:53:01] [Par: Asmae Baya] Action: Création Utilisateur - Infos: Compte créé pour bbb nnn (ENSEIGNANT - COLLEGE)
+[LOG] [08/10/2026 14:53:48] [Par: Asmae Baya] Action: Création Utilisateur - Infos: Compte créé pour kkkk lllll (ENSEIGNANT - LYCEE)
+[LOG] [08/10/2026 14:57:46] [Par: Asmae Baya] Action: Connexion - Infos: Connexion réussie (DIRECTEUR - ALL).
+[LOG] [08/10/2026 14:57:47] [Par: Asmae Baya] Action: Suppression Utilisateur - Infos: Utilisateur dddse@gmail.com supprimé.
+[LOG] [08/10/2026 15:01:47] [Par: Asmae Baya] Action: Connexion - Infos: Connexion réussie (DIRECTEUR - ALL).
+[LOG] [08/10/2026 15:01:47] [Par: Asmae Baya] Action: Création Utilisateur - Infos: Compte créé pour Professeur Test Temporaire (ENSEIGNANT - COLLEGE)
+[LOG] [08/10/2026 15:01:47] [Par: Professeur Test Temporaire] Action: Connexion - Infos: Connexion réussie (ENSEIGNANT - COLLEGE).
+[LOG] [08/10/2026 15:01:47] [Par: Asmae Baya] Action: Suppression Utilisateur - Infos: Utilisateur test.temp.1791471707965@gsgf.ma supprimé.
+[LOG] [08/10/2026 15:01:47] [Par: Anonyme] Action: Connexion Échouée - Infos: Tentative de connexion échouée pour : test.temp.1791471707965@gsgf.ma
+[LOG] [09/10/2026 14:43:45] [Par: Anonyme] Action: Connexion Échouée - Infos: Tentative de connexion échouée pour : prof.college@gsgf.ma
+[LOG] [09/10/2026 14:43:59] [Par: Prof. Karim Tazi] Action: Connexion - Infos: Connexion réussie (ENSEIGNANT - COLLEGE).
+[LOG] [09/10/2026 14:43:59] [Par: Anonyme] Action: Connexion Échouée - Infos: Tentative de connexion échouée pour : prof.college@gsgf.ma
+[LOG] [09/10/2026 14:43:59] [Par: Anonyme] Action: Connexion Échouée - Infos: Tentative de connexion échouée pour : prof.college@gsgf.ma
+[LOG] [09/10/2026 14:43:59] [Par: Asmae Baya] Action: Connexion - Infos: Connexion réussie (ENSEIGNANT - PRIMAIRE).
+[LOG] [09/10/2026 14:43:59] [Par: Anonyme] Action: Connexion Échouée - Infos: Tentative de connexion échouée pour : asmae@gsgf.ma
+[LOG] [09/10/2026 14:43:59] [Par: Anonyme] Action: Connexion Échouée - Infos: Tentative de connexion échouée pour : asmae@gsgf.ma
+[LOG] [14/10/2026 10:40:50] [Par: Asmae Baya] Action: Connexion - Infos: Connexion réussie (DIRECTEUR - ALL).
+[LOG] [14/10/2026 11:27:21] [Par: Asmae Baya] Action: Suppression Utilisateur - Infos: Utilisateur asmae111@gmail.com supprimé.
+[LOG] [14/10/2026 11:27:24] [Par: Asmae Baya] Action: Suppression Utilisateur - Infos: Utilisateur bay.asmae1@gmail.com supprimé.
+[LOG] [14/10/2026 11:27:35] [Par: Asmae Baya] Action: Suppression Utilisateur - Infos: Utilisateur amina.naciri@gmail.com supprimé.
+[LOG] [14/10/2026 11:27:39] [Par: Asmae Baya] Action: Suppression Utilisateur - Infos: Utilisateur prof.lycee@gsgf.ma supprimé.
+[LOG] [14/10/2026 11:27:42] [Par: Asmae Baya] Action: Suppression Utilisateur - Infos: Utilisateur prof.college@gsgf.ma supprimé.
+[LOG] [14/10/2026 11:27:49] [Par: Asmae Baya] Action: Suppression Utilisateur - Infos: Utilisateur asmae@gsgf.ma supprimé.
+[LOG] [14/10/2026 11:28:17] [Par: Asmae Baya] Action: Création Utilisateur - Infos: Compte créé pour Beya Asmae (ENSEIGNANT - LYCEE)
+[LOG] [14/10/2026 11:28:31] [Par: Beya Asmae] Action: Connexion - Infos: Connexion réussie (ENSEIGNANT - LYCEE).
+[LOG] [14/10/2026 11:46:18] [Par: Asmae Baya] Action: Connexion - Infos: Connexion réussie (DIRECTEUR - ALL).
+[LOG] [14/10/2026 12:02:43] [Par: Anonyme] Action: Connexion Échouée - Infos: Tentative de connexion échouée pour : mohammed.elkhouaja@gmail.com
+[LOG] [14/10/2026 12:03:12] [Par: Mohammed EL KHOUAJA] Action: Connexion - Infos: Connexion réussie (DIRECTEUR - ALL).
+[LOG] [14/10/2026 12:03:12] [Par: Mohammed EL KHOUAJA] Action: Création Utilisateur - Infos: Compte créé pour Prof. Youssef Alami (ENSEIGNANT - COLLEGE - Matière: Physique-Chimie)
+[LOG] [14/10/2026 12:03:12] [Par: Prof. Youssef Alami] Action: Connexion - Infos: Connexion réussie (ENSEIGNANT - COLLEGE - Physique-Chimie).
+[LOG] [15/10/2026 08:47:44] [Par: Asmae Baya] Action: Création Utilisateur - Infos: Compte créé pour bbbb ccccc (ENSEIGNANT - LYCEE - Matière: Musique)
+[LOG] [15/10/2026 08:47:58] [Par: Asmae Baya] Action: Suppression Utilisateur - Infos: Utilisateur prof.lycee@gsgf.ma supprimé.
+[LOG] [15/10/2026 08:48:21] [Par: bbbb ccccc] Action: Connexion - Infos: Connexion réussie (ENSEIGNANT - LYCEE - Musique).
+[LOG] [15/10/2026 08:49:25] [Par: bbbb ccccc] Action: Prise d'Assiduité - Infos: Enregistrement de 3 statuts pour la classe 2ème Bacc Sci-Math.
+[LOG] [15/10/2026 08:49:26] [Par: bbbb ccccc] Action: Prise d'Assiduité - Infos: Enregistrement de 3 statuts pour la classe 2ème Bacc Sci-Math.
+[LOG] [21/10/2026 20:37:26] [Par: Asmae Baya] Action: Connexion - Infos: Connexion réussie (DIRECTEUR - ALL).
+[LOG] [21/10/2026 20:42:39] [Par: Asmae Baya (Enseignante)] Action: Connexion - Infos: Connexion réussie (ENSEIGNANT - PRIMAIRE - Français).
+[LOG] [21/10/2026 20:43:32] [Par: Asmae Baya] Action: Connexion - Infos: Connexion réussie (DIRECTEUR - ALL).
+[LOG] [21/10/2026 20:43:35] [Par: Asmae Baya (Enseignante)] Action: Connexion - Infos: Connexion réussie (ENSEIGNANT - PRIMAIRE - Français).
+[LOG] [21/10/2026 20:44:42] [Par: Asmae Baya] Action: Connexion - Infos: Connexion réussie (DIRECTEUR - ALL).

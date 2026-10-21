@@ -1,13 +1,34 @@
-import { Student, Class, SchoolLevel, Attendance, AttendanceStatus, Setting, Notification, SchoolEvent, Role } from "./types";
+import type { Student, Class, SchoolLevel as SchoolLevelType, Attendance, AttendanceStatus as AttendanceStatusType, Setting, Notification, SchoolEvent } from "./types.ts";
+
+const SchoolLevel = {
+  PRESCOLAIRE: "Préscolaire" as unknown as SchoolLevelType,
+  PRIMAIRE: "Primaire" as unknown as SchoolLevelType,
+  COLLEGE: "Collège" as unknown as SchoolLevelType,
+  LYCEE: "Lycée" as unknown as SchoolLevelType,
+  MATERNELLE: "Préscolaire" as unknown as SchoolLevelType,
+  TOUS: "Tous" as unknown as SchoolLevelType,
+  ALL: "Tous" as unknown as SchoolLevelType,
+};
+
+const AttendanceStatus = {
+  PRESENT: "Présent" as unknown as AttendanceStatusType,
+  ABSENT: "Absent" as unknown as AttendanceStatusType,
+  RETARD: "Retard" as unknown as AttendanceStatusType,
+  JUSTIFIED: "Absence justifiée" as unknown as AttendanceStatusType,
+  UNJUSTIFIED: "Absence non justifiée" as unknown as AttendanceStatusType,
+  NOT_RECORDED: "Non saisi" as unknown as AttendanceStatusType,
+};
 
 export const INITIAL_SETTINGS: Setting = {
   schoolName: "Groupe Scolaire Générations Futures (GSGF)",
-  logoUrl: "",
+  logoUrl: "/logo.jpg",
   phone: "+212 522-456789",
   email: "contact@generationsfutures.ma",
   address: "Quartier Oasis, Casablanca, Maroc",
-  academicYear: "2025-2026",
+  academicYear: "2026 / 2027",
   darkMode: false,
+  automaticAlerts: true,
+  absenceAlertThreshold: 3,
 };
 
 export const INITIAL_CLASSES: Class[] = [
@@ -362,7 +383,7 @@ export function generateSeedAttendance(): Attendance[] {
         }
       }
 
-      const attendanceId = `att_seed_${dayStr}_${student.studentId}`;
+      const attendanceId = `att_seed_${dayStr}_s1_${student.studentId}`;
       list.push({
         attendanceId,
         studentId: student.studentId,
@@ -370,8 +391,10 @@ export function generateSeedAttendance(): Attendance[] {
         className: student.className,
         schoolLevel: student.schoolLevel,
         date: dayStr,
+        session: 1,
         status,
         justification,
+        isJustified: status === AttendanceStatus.JUSTIFIED,
         createdBy: "M. El Alami (Enseignant)",
         createdAt: `${dayStr}T08:15:00Z`,
       });

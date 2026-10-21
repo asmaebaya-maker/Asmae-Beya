@@ -1,17 +1,4 @@
 import { 
-  collection, 
-  onSnapshot, 
-  doc, 
-  setDoc, 
-  deleteDoc, 
-  updateDoc, 
-  getDocs,
-  getDoc,
-  query,
-  orderBy
-} from "firebase/firestore";
-import { db, auth, handleFirestoreError, OperationType } from "./firebase";
-import { 
   Student, 
   Class, 
   Attendance, 
@@ -30,17 +17,7 @@ import {
   generateSeedAttendance 
 } from "./initialData";
 
-const isFirebaseActive = (): boolean => {
-  // Checks if the user has changed the default placeholder apiKey in the template config
-  const apiKey = (window as any).__firebaseConfig?.apiKey || "";
-  if (apiKey && !apiKey.includes("FakeKey")) {
-    return true;
-  }
-  // If not explicitly disabled, we still attempt Firebase first, but we handle errors silently
-  return true;
-};
-
-// Local storage names
+// Local storage names for fallback cache
 const LS_KEYS = {
   STUDENTS: "gsgf_students",
   CLASSES: "gsgf_classes",
@@ -48,10 +25,7 @@ const LS_KEYS = {
   SETTINGS: "gsgf_settings",
   NOTIFICATIONS: "gsgf_notifications",
   JUSTIFICATIONS: "gsgf_justifications",
-  EVENTS: "gsgf_events",
-  CURRENT_USER_ROLE: "gsgf_current_user_role",
-  CURRENT_USER_NAME: "gsgf_current_user_name",
-  CURRENT_USER_EMAIL: "gsgf_current_user_email"
+  EVENTS: "gsgf_events"
 };
 
 // Seed LocalStorage if empty
@@ -77,9 +51,32 @@ const seedLocalStorageIfEmpty = () => {
   if (!localStorage.getItem(LS_KEYS.JUSTIFICATIONS)) {
     localStorage.setItem(LS_KEYS.JUSTIFICATIONS, JSON.stringify([]));
   }
+
+  // Migration for existing cached attendance records without session (default to session 1)
+  try {
+    const rawAtt = localStorage.getItem(LS_KEYS.ATTENDANCE);
+    if (rawAtt) {
+      const parsed: Attendance[] = JSON.parse(rawAtt);
+      let needsMigration = false;
+      const migrated = parsed.map(a => {
+        if (!a.session) {
+          needsMigration = true;
+          return { ...a, session: 1 };
+        }
+        return a;
+      });
+      if (needsMigration) {
+        localStorage.setItem(LS_KEYS.ATTENDANCE, JSON.stringify(migrated));
+      }
+    }
+  } catch (e) {
+    console.error("Migration attendance localStorage:", e);
+  }
 };
 
-seedLocalStorageIfEmpty();
+if (typeof window !== "undefined") {
+  seedLocalStorageIfEmpty();
+}
 
 // Local store helpers
 export const getLocalData = <T>(key: string, backup: T): T => {
@@ -96,363 +93,501 @@ export const setLocalData = <T>(key: string, data: T): void => {
 };
 
 // ---------------------------------------------------------------------------
-// REAL-TIME FIRESTORE SUBSCRIPTIONS & WRITES (WITH RE-ACTIVE SYNC TIGHT FEEDS)
+// AUTHENTICATION & SECURITY TOKEN HELPERS
 // ---------------------------------------------------------------------------
 
-let firebaseWorking = false;
-
-// Attempt to initialize values to Firestore once if we find a live Firebase connection and its empty
-export const checkAndSeedFirestore = async () => {
-  if (!isFirebaseActive()) return;
-  try {
-    const settingsSnap = await getDoc(doc(db, "settings", "schoolwide"));
-    if (!settingsSnap.exists()) {
-      console.log("Seeding Firestore with initial school datasets...");
-      await setDoc(doc(db, "settings", "schoolwide"), INITIAL_SETTINGS);
-      
-      for (const cl of INITIAL_CLASSES) {
-        await setDoc(doc(db, "classes", cl.classId), cl);
-      }
-      for (const st of INITIAL_STUDENTS) {
-        await setDoc(doc(db, "students", st.studentId), st);
-      }
-      
-      const atts = generateSeedAttendance();
-      for (const att of atts) {
-        await setDoc(doc(db, "attendance", att.attendanceId), att);
-      }
-      for (const list of INITIAL_NOTIFICATIONS) {
-        await setDoc(doc(db, "notifications", list.notificationId), list);
-      }
-      firebaseWorking = true;
-    }
-  } catch (e) {
-    console.warn("Firestore seeding bypassed or rules prevent unauthenticated seed writes (expected for secure sandboxes).");
-  }
+export const getAuthToken = (): string => {
+  return localStorage.getItem("gsgf_auth_token") || "";
 };
 
-// Class CRUD
-export const dbSaveClass = async (cl: Class) => {
-  // Sync Local first
-  const classes = getLocalData<Class[]>(LS_KEYS.CLASSES, INITIAL_CLASSES);
-  const exists = classes.findIndex(c => c.classId === cl.classId);
-  if (exists >= 0) {
-    classes[exists] = cl;
-  } else {
-    classes.push(cl);
-  }
-  setLocalData(LS_KEYS.CLASSES, classes);
+export const setAuthToken = (token: string): void => {
+  localStorage.setItem("gsgf_auth_token", token);
+};
 
-  // Sync Firebase
-  if (isFirebaseActive()) {
-    try {
-      await setDoc(doc(db, "classes", cl.classId), cl);
-    } catch (e) {
-      handleFirestoreError(e, OperationType.WRITE, `classes/${cl.classId}`);
+export const clearAuthSession = (): void => {
+  localStorage.removeItem("gsgf_auth_token");
+  localStorage.removeItem("gsgf_user_data");
+  localStorage.removeItem("gsgf_current_user_email");
+  localStorage.removeItem("gsgf_current_user_name");
+  localStorage.removeItem("gsgf_current_user_role");
+  localStorage.removeItem("gsgf_current_user_level");
+  localStorage.removeItem("gsgf_active_tab");
+};
+
+export const getAuthHeaders = (): Record<string, string> => {
+  const token = getAuthToken();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json"
+  };
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+  return headers;
+};
+
+// ---------------------------------------------------------------------------
+// REAL-TIME BROADCAST & WEBSOCKET SYNCING (LAN-COMPLIANT)
+// ---------------------------------------------------------------------------
+
+const listeners: { [key: string]: Set<(data: any) => void> } = {
+  students: new Set(),
+  classes: new Set(),
+  attendance: new Set(),
+  settings: new Set(),
+  notifications: new Set(),
+  justifications: new Set(),
+  events: new Set()
+};
+
+async function fetchAndNotify(type: string) {
+  let url = "";
+  let backup: any = null;
+  let lsKey = "";
+
+  switch (type) {
+    case "students":
+      url = "/api/students";
+      backup = INITIAL_STUDENTS;
+      lsKey = LS_KEYS.STUDENTS;
+      break;
+    case "classes":
+      url = "/api/classes";
+      backup = INITIAL_CLASSES;
+      lsKey = LS_KEYS.CLASSES;
+      break;
+    case "attendance":
+      url = "/api/attendance";
+      backup = [];
+      lsKey = LS_KEYS.ATTENDANCE;
+      break;
+    case "settings":
+      url = "/api/settings";
+      backup = INITIAL_SETTINGS;
+      lsKey = LS_KEYS.SETTINGS;
+      break;
+    case "notifications":
+      url = "/api/notifications";
+      backup = INITIAL_NOTIFICATIONS;
+      lsKey = LS_KEYS.NOTIFICATIONS;
+      break;
+    case "events":
+      url = "/api/events";
+      backup = INITIAL_SCHOOL_EVENTS;
+      lsKey = LS_KEYS.EVENTS;
+      break;
+    case "justifications":
+      url = "/api/justifications";
+      backup = [];
+      lsKey = LS_KEYS.JUSTIFICATIONS;
+      break;
+  }
+
+  if (!url) return;
+
+  try {
+    const res = await fetch(url, {
+      headers: getAuthHeaders()
+    });
+    if (res.status === 401) {
+      console.warn("Session expirée (401)");
+      return;
     }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    setLocalData(lsKey, data);
+    listeners[type].forEach(callback => callback(data));
+  } catch (err) {
+    console.warn(`Erreur de chargement pour ${type}. Utilisation du cache local.`);
+    const cached = getLocalData(lsKey, backup);
+    listeners[type].forEach(callback => callback(cached));
+  }
+}
+
+let ws: WebSocket | null = null;
+let reconnectTimer: any = null;
+let pollInterval: any = null;
+
+export function connectWebSocket() {
+  if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) {
+    return;
+  }
+
+  let host = window.location.host;
+  let protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+
+  const serverUrl = localStorage.getItem("gsgf_server_url");
+  if (serverUrl) {
+    try {
+      const urlObj = new URL(serverUrl);
+      host = urlObj.host;
+      protocol = urlObj.protocol === "https:" ? "wss:" : "ws:";
+    } catch (e) {
+      console.error("Invalid gsgf_server_url in localStorage", e);
+    }
+  } else if (window.location.protocol === "file:") {
+    host = "127.0.0.1:3000";
+    protocol = "ws:";
+  }
+
+  const wsUrl = `${protocol}//${host}/ws`;
+
+  console.log(`Tentative de liaison WebSocket sur ${wsUrl}`);
+  ws = new WebSocket(wsUrl);
+
+  ws.onopen = () => {
+    console.log("Liaison WebSocket active. Synchronisation LAN établie.");
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    if (pollInterval) {
+      clearInterval(pollInterval);
+      pollInterval = null;
+    }
+    
+    // Initial sync
+    Object.keys(listeners).forEach(type => fetchAndNotify(type));
+  };
+
+  ws.onmessage = (event) => {
+    try {
+      const msg = JSON.parse(event.data);
+      if (msg.type === "update" && msg.dataType) {
+        console.log(`Notification de mise à jour reçue : ${msg.dataType}`);
+        fetchAndNotify(msg.dataType);
+      }
+    } catch (err) {
+      console.error("Erreur d'analyse du message WebSocket :", err);
+    }
+  };
+
+  ws.onclose = () => {
+    console.warn("Liaison WebSocket fermée. Tentative de reconnexion...");
+    ws = null;
+    reconnectTimer = setTimeout(connectWebSocket, 4000);
+
+    // Smart polling fallback when connection is disrupted
+    if (!pollInterval) {
+      pollInterval = setInterval(() => {
+        console.log("Lancement du rafraîchissement intelligent de secours...");
+        Object.keys(listeners).forEach(type => fetchAndNotify(type));
+      }, 15000);
+    }
+  };
+
+  ws.onerror = () => {
+    if (ws) ws.close();
+  };
+}
+
+// Start WebSocket dynamically on load
+if (typeof window !== "undefined") {
+  connectWebSocket();
+}
+
+// ---------------------------------------------------------------------------
+// REAL-TIME API LISTENER WRAPPERS (SEAMLESS SWAP WITH FIRESTORE LISTENERS)
+// ---------------------------------------------------------------------------
+
+export const listenToStudents = (onUpdate: (data: Student[]) => void) => {
+  listeners.students.add(onUpdate);
+  fetchAndNotify("students");
+  return () => {
+    listeners.students.delete(onUpdate);
+  };
+};
+
+export const listenToClasses = (onUpdate: (data: Class[]) => void) => {
+  listeners.classes.add(onUpdate);
+  fetchAndNotify("classes");
+  return () => {
+    listeners.classes.delete(onUpdate);
+  };
+};
+
+export const listenToAttendance = (onUpdate: (data: Attendance[]) => void) => {
+  listeners.attendance.add(onUpdate);
+  fetchAndNotify("attendance");
+  return () => {
+    listeners.attendance.delete(onUpdate);
+  };
+};
+
+export const listenToSettings = (onUpdate: (data: Setting) => void) => {
+  listeners.settings.add(onUpdate);
+  fetchAndNotify("settings");
+  return () => {
+    listeners.settings.delete(onUpdate);
+  };
+};
+
+export const listenToNotifications = (onUpdate: (data: Notification[]) => void) => {
+  listeners.notifications.add(onUpdate);
+  fetchAndNotify("notifications");
+  return () => {
+    listeners.notifications.delete(onUpdate);
+  };
+};
+
+export const listenToJustifications = (onUpdate: (data: Justification[]) => void) => {
+  listeners.justifications.add(onUpdate);
+  fetchAndNotify("justifications");
+  return () => {
+    listeners.justifications.delete(onUpdate);
+  };
+};
+
+export const listenToEvents = (onUpdate: (data: SchoolEvent[]) => void) => {
+  listeners.events.add(onUpdate);
+  fetchAndNotify("events");
+  return () => {
+    listeners.events.delete(onUpdate);
+  };
+};
+
+// ---------------------------------------------------------------------------
+// REST API DATA MUTATIONS (REPLACES SECURE WRITES)
+// ---------------------------------------------------------------------------
+
+export const dbSaveClass = async (cl: Class) => {
+  try {
+    const res = await fetch("/api/classes", {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(cl)
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+  } catch (err) {
+    console.error("Échec de la sauvegarde distante de la classe. Rétrogradation locale.", err);
+    const classes = getLocalData<Class[]>(LS_KEYS.CLASSES, INITIAL_CLASSES);
+    const exists = classes.findIndex(c => c.classId === cl.classId);
+    if (exists >= 0) classes[exists] = cl;
+    else classes.push(cl);
+    setLocalData(LS_KEYS.CLASSES, classes);
+    listeners.classes.forEach(cb => cb(classes));
   }
 };
 
 export const dbDeleteClass = async (classId: string) => {
-  // Sync Local
-  const classes = getLocalData<Class[]>(LS_KEYS.CLASSES, INITIAL_CLASSES);
-  setLocalData(LS_KEYS.CLASSES, classes.filter(c => c.classId !== classId));
-
-  // Sync Firebase
-  if (isFirebaseActive()) {
-    try {
-      await deleteDoc(doc(db, "classes", classId));
-    } catch (e) {
-      handleFirestoreError(e, OperationType.DELETE, `classes/${classId}`);
-    }
+  try {
+    const res = await fetch(`/api/classes/${classId}`, {
+      method: "DELETE",
+      headers: getAuthHeaders()
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+  } catch (err) {
+    console.error("Échec de la suppression de la classe.", err);
+    const classes = getLocalData<Class[]>(LS_KEYS.CLASSES, INITIAL_CLASSES);
+    const updated = classes.filter(c => c.classId !== classId);
+    setLocalData(LS_KEYS.CLASSES, updated);
+    listeners.classes.forEach(cb => cb(updated));
   }
 };
 
-// Students CRUD
 export const dbSaveStudent = async (student: Student) => {
-  // Sync Local
-  const students = getLocalData<Student[]>(LS_KEYS.STUDENTS, INITIAL_STUDENTS);
-  const exists = students.findIndex(s => s.studentId === student.studentId);
-  if (exists >= 0) {
-    students[exists] = student;
-  } else {
-    students.push(student);
-  }
-  setLocalData(LS_KEYS.STUDENTS, students);
-
-  // Update Class studentCount count
-  const classes = getLocalData<Class[]>(LS_KEYS.CLASSES, INITIAL_CLASSES);
-  classes.forEach(cl => {
-    cl.studentCount = students.filter(s => s.className === cl.className).length;
-    dbSaveClass(cl);
-  });
-
-  // Sync Firebase
-  if (isFirebaseActive()) {
-    try {
-      await setDoc(doc(db, "students", student.studentId), student);
-    } catch (e) {
-      handleFirestoreError(e, OperationType.WRITE, `students/${student.studentId}`);
-    }
+  try {
+    const res = await fetch("/api/students", {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(student)
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+  } catch (err) {
+    console.error("Échec du dépôt d'élève sur l'API.", err);
+    const students = getLocalData<Student[]>(LS_KEYS.STUDENTS, INITIAL_STUDENTS);
+    const exists = students.findIndex(s => s.studentId === student.studentId);
+    if (exists >= 0) students[exists] = student;
+    else students.push(student);
+    setLocalData(LS_KEYS.STUDENTS, students);
+    listeners.students.forEach(cb => cb(students));
   }
 };
 
 export const dbDeleteStudent = async (studentId: string) => {
-  // Sync Local
-  const students = getLocalData<Student[]>(LS_KEYS.STUDENTS, INITIAL_STUDENTS);
-  const matched = students.find(s => s.studentId === studentId);
-  setLocalData(LS_KEYS.STUDENTS, students.filter(s => s.studentId !== studentId));
-
-  if (matched) {
-    const classes = getLocalData<Class[]>(LS_KEYS.CLASSES, INITIAL_CLASSES);
-    classes.forEach(cl => {
-      if (cl.className === matched.className) {
-        cl.studentCount = Math.max(0, cl.studentCount - 1);
-        dbSaveClass(cl);
-      }
+  try {
+    const res = await fetch(`/api/students/${studentId}`, {
+      method: "DELETE",
+      headers: getAuthHeaders()
     });
-  }
-
-  // Sync Firebase
-  if (isFirebaseActive()) {
-    try {
-      await deleteDoc(doc(db, "students", studentId));
-    } catch (e) {
-      handleFirestoreError(e, OperationType.DELETE, `students/${studentId}`);
-    }
+    if (!res.ok) throw new Error("HTTP " + res.status);
+  } catch (err) {
+    console.error("Échec de la suppression d'élève.", err);
+    const students = getLocalData<Student[]>(LS_KEYS.STUDENTS, INITIAL_STUDENTS);
+    const updated = students.filter(s => s.studentId !== studentId);
+    setLocalData(LS_KEYS.STUDENTS, updated);
+    listeners.students.forEach(cb => cb(updated));
   }
 };
 
-// Attendance Logging
 export const dbSaveAttendance = async (attendance: Attendance) => {
-  // Sync Local
+  const sessionNum = attendance.session ? Number(attendance.session) : 1;
+  const record: Attendance = { ...attendance, session: sessionNum };
+
+  try {
+    const res = await fetch("/api/attendance", {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(record)
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+  } catch (err) {
+    console.error("Échec du logging d'assiduité sur le réseau.", err);
+  }
+
+  // Update local cache ensuring no duplicate for (studentId + date + session)
   const list = getLocalData<Attendance[]>(LS_KEYS.ATTENDANCE, []);
-  const exists = list.findIndex(a => a.attendanceId === attendance.attendanceId);
+  const exists = list.findIndex(a => 
+    a.attendanceId === record.attendanceId || 
+    (a.studentId === record.studentId && a.date === record.date && (a.session || 1) === sessionNum)
+  );
   if (exists >= 0) {
-    list[exists] = attendance;
+    list[exists] = { ...list[exists], ...record };
   } else {
-    list.push(attendance);
+    list.push(record);
   }
   setLocalData(LS_KEYS.ATTENDANCE, list);
-
-  // Sync Firebase
-  if (isFirebaseActive()) {
-    try {
-      await setDoc(doc(db, "attendance", attendance.attendanceId), attendance);
-    } catch (e) {
-      handleFirestoreError(e, OperationType.WRITE, `attendance/${attendance.attendanceId}`);
-    }
-  }
+  listeners.attendance.forEach(cb => cb(list));
 };
 
-// Batch Attendance taking helper
 export const dbSaveAttendanceBatch = async (items: Attendance[]) => {
-  for (const item of items) {
-    await dbSaveAttendance(item);
+  const normalizedItems = items.map(att => ({
+    ...att,
+    session: att.session ? Number(att.session) : 1
+  }));
+
+  try {
+    // Send in a single batch POST request to avoid network congestion and optimize queries!
+    const res = await fetch("/api/attendance", {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(normalizedItems)
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+  } catch (err) {
+    console.error("Échec du logging de la prise d'assiduité par lot.", err);
   }
+
+  // Update local cache ensuring no duplicates for (studentId + date + session)
+  const list = getLocalData<Attendance[]>(LS_KEYS.ATTENDANCE, []);
+  normalizedItems.forEach(att => {
+    const sessionNum = att.session || 1;
+    const exists = list.findIndex(a => 
+      a.attendanceId === att.attendanceId || 
+      (a.studentId === att.studentId && a.date === att.date && (a.session || 1) === sessionNum)
+    );
+    if (exists >= 0) {
+      list[exists] = { ...list[exists], ...att };
+    } else {
+      list.push(att);
+    }
+  });
+  setLocalData(LS_KEYS.ATTENDANCE, list);
+  listeners.attendance.forEach(cb => cb(list));
 };
 
-// Settings CRUD
 export const dbSaveSettings = async (settings: Setting) => {
-  // Sync Local
-  setLocalData(LS_KEYS.SETTINGS, settings);
-
-  // Sync Firebase
-  if (isFirebaseActive()) {
-    try {
-      await setDoc(doc(db, "settings", "schoolwide"), settings);
-    } catch (e) {
-      handleFirestoreError(e, OperationType.WRITE, "settings/schoolwide");
-    }
+  try {
+    const res = await fetch("/api/settings", {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(settings)
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+  } catch (err) {
+    console.error("Échec d'enregistrement des réglages.", err);
+    setLocalData(LS_KEYS.SETTINGS, settings);
+    listeners.settings.forEach(cb => cb(settings));
   }
 };
 
-// Notifications logging
 export const dbAddNotification = async (notif: Notification) => {
-  // Sync Local
-  const list = getLocalData<Notification[]>(LS_KEYS.NOTIFICATIONS, INITIAL_NOTIFICATIONS);
-  list.unshift(notif);
-  setLocalData(LS_KEYS.NOTIFICATIONS, list);
-
-  // Sync Firebase
-  if (isFirebaseActive()) {
-    try {
-      await setDoc(doc(db, "notifications", notif.notificationId), notif);
-    } catch (e) {
-      handleFirestoreError(e, OperationType.WRITE, `notifications/${notif.notificationId}`);
-    }
+  try {
+    const res = await fetch("/api/notifications", {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(notif)
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+  } catch (err) {
+    console.error("Échec de transmission de la notification d'alerte.", err);
+    const list = getLocalData<Notification[]>(LS_KEYS.NOTIFICATIONS, INITIAL_NOTIFICATIONS);
+    list.unshift(notif);
+    setLocalData(LS_KEYS.NOTIFICATIONS, list);
+    listeners.notifications.forEach(cb => cb(list));
   }
 };
 
-// Justifications CRUD
 export const dbSaveJustification = async (just: Justification) => {
-  // Sync Local
+  try {
+    const res = await fetch("/api/justifications", {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(just)
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+  } catch (err) {
+    console.error("Échec d'enregistrement du justificatif.", err);
+  }
+
   const list = getLocalData<Justification[]>(LS_KEYS.JUSTIFICATIONS, []);
   list.unshift(just);
   setLocalData(LS_KEYS.JUSTIFICATIONS, list);
-
-  // Append confirmation to affected attendance history if matches date
+  listeners.justifications.forEach(cb => cb(list));
+  
+  // Justifier UNIQUEMENT l'absence précise localement
   const attendance = getLocalData<Attendance[]>(LS_KEYS.ATTENDANCE, []);
   let updated = false;
+  const targetSession = just.session ? Number(just.session) : undefined;
+  const justDateStr = just.uploadDate ? just.uploadDate.split('T')[0] : new Date().toISOString().split('T')[0];
+
   attendance.forEach(att => {
-    // If student has an absence today or any day, let's attach justification
-    if (att.studentId === just.studentId && att.status === "Absent") {
+    const matchesExact = (just.attendanceId && att.attendanceId === just.attendanceId) ||
+      (just.date && targetSession && att.studentId === just.studentId && att.date === just.date && (att.session || 1) === targetSession) ||
+      (just.date && !targetSession && att.studentId === just.studentId && att.date === just.date && !updated);
+
+    if (matchesExact && (att.status === "Absent" || att.status === "Absence non justifiée")) {
       att.status = "Absence justifiée";
-      att.justification = `Justifié (Certificat reçu le ${just.uploadDate.split('T')[0]})`;
+      att.justification = `Justifié (Certificat reçu le ${justDateStr})`;
+      att.isJustified = true;
       updated = true;
     }
   });
+
   if (updated) {
     setLocalData(LS_KEYS.ATTENDANCE, attendance);
-  }
-
-  // Sync Firebase
-  if (isFirebaseActive()) {
-    try {
-      await setDoc(doc(db, "justifications", just.justificationId), just);
-    } catch (e) {
-      handleFirestoreError(e, OperationType.WRITE, `justifications/${just.justificationId}`);
-    }
+    listeners.attendance.forEach(cb => cb(attendance));
   }
 };
 
-// School calendar events CRUD
 export const dbSaveCalendarEvent = async (event: SchoolEvent) => {
-  const events = getLocalData<SchoolEvent[]>(LS_KEYS.EVENTS, INITIAL_SCHOOL_EVENTS);
-  const exists = events.findIndex(e => e.eventId === event.eventId);
-  if (exists >= 0) {
-    events[exists] = event;
-  } else {
-    events.push(event);
+  try {
+    const res = await fetch("/api/events", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(event)
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+  } catch (err) {
+    console.error("Échec de sauvegarde d'événement agenda.", err);
+    const events = getLocalData<SchoolEvent[]>(LS_KEYS.EVENTS, INITIAL_SCHOOL_EVENTS);
+    const exists = events.findIndex(e => e.eventId === event.eventId);
+    if (exists >= 0) events[exists] = event;
+    else events.push(event);
+    setLocalData(LS_KEYS.EVENTS, events);
+    listeners.events.forEach(cb => cb(events));
   }
-  setLocalData(LS_KEYS.EVENTS, events);
 };
 
 export const dbDeleteCalendarEvent = async (eventId: string) => {
-  const events = getLocalData<SchoolEvent[]>(LS_KEYS.EVENTS, INITIAL_SCHOOL_EVENTS);
-  setLocalData(LS_KEYS.EVENTS, events.filter(e => e.eventId !== eventId));
-};
-
-// ---------------------------------------------------------------------------
-// REAL-TIME BROADCAST SUBSCRIPTION WRAPPERS (FALLS BACK TO LOCAL WITH EVENT POLLS)
-// ---------------------------------------------------------------------------
-
-export const listenToStudents = (onUpdate: (data: Student[]) => void) => {
-  if (isFirebaseActive() && auth.currentUser) {
-    try {
-      return onSnapshot(collection(db, "students"), (snap) => {
-        const list: Student[] = [];
-        snap.forEach(docSnap => {
-          list.push(docSnap.data() as Student);
-        });
-        if (list.length > 0) {
-          onUpdate(list);
-          setLocalData(LS_KEYS.STUDENTS, list);
-        } else {
-          onUpdate(getLocalData<Student[]>(LS_KEYS.STUDENTS, INITIAL_STUDENTS));
-        }
-      }, (err) => {
-        console.warn("Firestore listening restricted by rules. Reading cached student list.");
-        onUpdate(getLocalData<Student[]>(LS_KEYS.STUDENTS, INITIAL_STUDENTS));
-      });
-    } catch {
-      // Fallback
-    }
+  try {
+    const res = await fetch(`/api/events/${eventId}`, {
+      method: "DELETE"
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+  } catch (err) {
+    console.error("Échec de suppression d'événement de l'agenda.", err);
+    const events = getLocalData<SchoolEvent[]>(LS_KEYS.EVENTS, INITIAL_SCHOOL_EVENTS);
+    const updated = events.filter(e => e.eventId !== eventId);
+    setLocalData(LS_KEYS.EVENTS, updated);
+    listeners.events.forEach(cb => cb(updated));
   }
-  onUpdate(getLocalData<Student[]>(LS_KEYS.STUDENTS, INITIAL_STUDENTS));
-  return () => {};
-};
-
-export const listenToClasses = (onUpdate: (data: Class[]) => void) => {
-  if (isFirebaseActive() && auth.currentUser) {
-    try {
-      return onSnapshot(collection(db, "classes"), (snap) => {
-        const list: Class[] = [];
-        snap.forEach(docSnap => {
-          list.push(docSnap.data() as Class);
-        });
-        if (list.length > 0) {
-          onUpdate(list);
-          setLocalData(LS_KEYS.CLASSES, list);
-        } else {
-          onUpdate(getLocalData<Class[]>(LS_KEYS.CLASSES, INITIAL_CLASSES));
-        }
-      }, (err) => {
-        onUpdate(getLocalData<Class[]>(LS_KEYS.CLASSES, INITIAL_CLASSES));
-      });
-    } catch {}
-  }
-  onUpdate(getLocalData<Class[]>(LS_KEYS.CLASSES, INITIAL_CLASSES));
-  return () => {};
-};
-
-export const listenToAttendance = (onUpdate: (data: Attendance[]) => void) => {
-  if (isFirebaseActive() && auth.currentUser) {
-    try {
-      return onSnapshot(collection(db, "attendance"), (snap) => {
-        const list: Attendance[] = [];
-        snap.forEach(docSnap => {
-          list.push(docSnap.data() as Attendance);
-        });
-        if (list.length > 0) {
-          // Sort by creation date descending
-          list.sort((a,b) => b.createdAt.localeCompare(a.createdAt));
-          onUpdate(list);
-          setLocalData(LS_KEYS.ATTENDANCE, list);
-        } else {
-          onUpdate(getLocalData<Attendance[]>(LS_KEYS.ATTENDANCE, []));
-        }
-      }, (err) => {
-        onUpdate(getLocalData<Attendance[]>(LS_KEYS.ATTENDANCE, []));
-      });
-    } catch {}
-  }
-  onUpdate(getLocalData<Attendance[]>(LS_KEYS.ATTENDANCE, []));
-  return () => {};
-};
-
-export const listenToSettings = (onUpdate: (data: Setting) => void) => {
-  if (isFirebaseActive() && auth.currentUser) {
-    try {
-      return onSnapshot(doc(db, "settings", "schoolwide"), (docSnap) => {
-        if (docSnap.exists()) {
-          const s = docSnap.data() as Setting;
-          onUpdate(s);
-          setLocalData(LS_KEYS.SETTINGS, s);
-        } else {
-          onUpdate(getLocalData<Setting>(LS_KEYS.SETTINGS, INITIAL_SETTINGS));
-        }
-      }, (err) => {
-        onUpdate(getLocalData<Setting>(LS_KEYS.SETTINGS, INITIAL_SETTINGS));
-      });
-    } catch {}
-  }
-  onUpdate(getLocalData<Setting>(LS_KEYS.SETTINGS, INITIAL_SETTINGS));
-  return () => {};
-};
-
-export const listenToNotifications = (onUpdate: (data: Notification[]) => void) => {
-  if (isFirebaseActive() && auth.currentUser) {
-    try {
-      return onSnapshot(collection(db, "notifications"), (snap) => {
-        const list: Notification[] = [];
-        snap.forEach(docSnap => {
-          list.push(docSnap.data() as Notification);
-        });
-        if (list.length > 0) {
-          list.sort((a,b) => b.date.localeCompare(a.date));
-          onUpdate(list);
-          setLocalData(LS_KEYS.NOTIFICATIONS, list);
-        } else {
-          onUpdate(getLocalData<Notification[]>(LS_KEYS.NOTIFICATIONS, INITIAL_NOTIFICATIONS));
-        }
-      }, (err) => {
-        onUpdate(getLocalData<Notification[]>(LS_KEYS.NOTIFICATIONS, INITIAL_NOTIFICATIONS));
-      });
-    } catch {}
-  }
-  onUpdate(getLocalData<Notification[]>(LS_KEYS.NOTIFICATIONS, INITIAL_NOTIFICATIONS));
-  return () => {};
 };
 
 // ---------------------------------------------------------------------------
@@ -464,7 +599,6 @@ export const exportToCSV = (filename: string, headers: string[], rows: any[][]) 
     headers.join(","),
     ...rows.map(r => r.map(val => {
       let cell = val === undefined || val === null ? "" : String(val);
-      // Escape commas & quotes
       if (cell.includes(",") || cell.includes('"') || cell.includes("\n")) {
         cell = `"${cell.replace(/"/g, '""')}"`;
       }
@@ -483,56 +617,202 @@ export const exportToCSV = (filename: string, headers: string[], rows: any[][]) 
 };
 
 export const printDocument = (title: string, htmlContent: string) => {
-  const printWindow = window.open("", "_blank");
-  if (!printWindow) {
-    alert("Veuillez autoriser les fenêtres contextuelles pour imprimer les rapports.");
-    return;
+  const fullHtml = `<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>${title}</title>
+    <base href="${window.location.origin}/">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+      body { 
+        font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; 
+        padding: 30px; 
+        color: #1e293b; 
+        background-color: #ffffff;
+      }
+      .school-header { 
+        border-bottom: 3px double #0f766e; 
+        padding-bottom: 16px; 
+        margin-bottom: 25px; 
+      }
+      .school-title { 
+        color: #0f766e; 
+        font-weight: 800; 
+        font-size: 20px;
+        letter-spacing: -0.5px;
+      }
+      .report-meta { 
+        font-size: 12px; 
+        color: #475569; 
+        background: #f8fafc;
+        padding: 10px 15px;
+        border-radius: 8px;
+        border: 1px solid #e2e8f0;
+        margin-bottom: 25px; 
+      }
+      table { 
+        width: 100%;
+        margin-top: 20px; 
+        font-size: 13px; 
+        border-collapse: collapse;
+      }
+      th { 
+        background-color: #f1f5f9 !important; 
+        color: #0f766e !important; 
+        font-weight: 700;
+        border-bottom: 2px solid #cbd5e1 !important;
+        padding: 10px !important;
+      }
+      td {
+        padding: 9px !important;
+        border-bottom: 1px solid #e2e8f0 !important;
+      }
+      @media print {
+        body { 
+          padding: 0; 
+          margin: 10mm;
+          background-color: #ffffff;
+        }
+        .no-print { 
+          display: none !important; 
+        }
+        tr { 
+          page-break-inside: avoid; 
+        }
+        thead { 
+          display: table-header-group; 
+        }
+        .school-header {
+          border-bottom: 3px double #0f766e !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="d-flex align-items-center gap-3 school-header">
+      <img 
+        src="/logo.jpg" 
+        alt="Logo Gestion d'absence" 
+        style="width: 72px; height: 72px; object-fit: contain; border-radius: 12px; border: 1px solid #cbd5e1; padding: 2px; background: white;"
+      />
+      <div class="flex-grow-1">
+        <h3 class="school-title m-0">Groupe Scolaire Générations Futures (GSGF)</h3>
+        <p class="m-0 text-muted fw-semibold" style="font-size: 12px;">Établissement Privé d'Enseignement Maternelle, Primaire, Collégial et Lycée Qualifiant</p>
+        <p class="m-0 text-secondary" style="font-size: 11px; font-weight: 500;">Système d'Assiduité et de Gestion d'absence</p>
+      </div>
+      <div class="text-end" style="min-width: 175px;">
+        <p class="m-0 fw-bold text-dark" style="font-size: 12px;">Direction Pédagogique</p>
+        <p class="m-0 font-monospace fw-bold" style="font-size: 12px; color: #0f766e;">2026/2027</p>
+      </div>
+    </div>
+    
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <h4 class="fw-extrabold m-0 text-dark" style="letter-spacing: -0.3px; font-weight: 700;">${title}</h4>
+      <button class="btn btn-teal btn-sm no-print px-3 fw-bold" style="background-color: #0f766e; color: white;" onclick="window.print()">Imprimer / Enregistrer en PDF</button>
+    </div>
+
+    <div class="report-meta d-flex justify-content-between">
+      <span><strong>Date d'édition:</strong> ${new Date().toLocaleString("fr-FR")}</span>
+      <span><strong>Émetteur:</strong> Secrétariat Général & Direction GSGF</span>
+      <span><strong>Contact:</strong> contact@generationsfutures.ma</span>
+    </div>
+
+    <div>
+      ${htmlContent}
+    </div>
+
+    <div class="mt-5 pt-4 text-center border-top text-muted" style="font-size: 10px;">
+      Document d'assiduité officiel certifié et généré par le Groupe Scolaire Générations Futures (GSGF) — Année Scolaire 2026 / 2027.
+    </div>
+  </body>
+</html>`;
+
+  try {
+    const printWindow = window.open("", "_blank");
+    if (printWindow) {
+      printWindow.document.write(fullHtml);
+      printWindow.document.close();
+      return;
+    }
+  } catch (err) {
+    console.warn("window.open blocked, using iframe fallback", err);
   }
-  printWindow.document.write(`
-    <html>
-      <head>
-        <title>${title}</title>
-        <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-        <style>
-          body { font-family: 'Inter', sans-serif; padding: 40px; color: #1e293b; }
-          .school-header { border-bottom: 2px solid #0f766e; padding-bottom: 15px; margin-bottom: 30px; }
-          .school-title { color: #0f766e; font-weight: bold; }
-          .report-meta { font-size: 13px; color: #64748b; margin-bottom: 20px; }
-          table { margin-top: 20px; font-size: 14px; }
-          th { background-color: #f1f5f9 !important; color: #0f766e !important; }
-          @media print {
-            body { padding: 0; }
-            .no-print { display: none; }
-          }
-        </style>
-      </head>
-      <body>
-        <div class="d-flex justify-content-between align-items-center school-header">
-          <div>
-            <h3 class="school-title">Groupe Scolaire Générations Futures (GSGF)</h3>
-            <p class="m-0 text-muted">Système Numérique d'Assiduité et de Suivi</p>
-          </div>
-          <div class="text-end">
-            <p class="m-0">Casablanca, Maroc</p>
-            <p class="m-0 font-monospace" style="font-size: 11px;">Année Scolaire 2025-2026</p>
-          </div>
-        </div>
-        <div class="d-flex justify-content-between">
-          <h4 class="fw-bold mb-4">${title}</h4>
-          <button class="btn btn-outline-secondary btn-sm no-print" onclick="window.print()">Imprimer / Enregistrer PDF</button>
-        </div>
-        <div class="report-meta d-flex justify-content-between">
-          <span>Date du tirage: ${new Date().toLocaleString("fr-FR")}</span>
-          <span>Contact: contact@generationsfutures.ma</span>
-        </div>
-        <div>
-          ${htmlContent}
-        </div>
-        <div class="mt-5 pt-4 text-center border-top text-muted" style="font-size: 11px;">
-          Document officiel généré numériquement par la direction GSGF. Tous droits réservés.
-        </div>
-      </body>
-    </html>
-  `);
-  printWindow.document.close();
+
+  // Fallback to hidden iframe print if popups are blocked by sandbox
+  const iframe = document.createElement("iframe");
+  iframe.style.position = "fixed";
+  iframe.style.right = "0";
+  iframe.style.bottom = "0";
+  iframe.style.width = "0";
+  iframe.style.height = "0";
+  iframe.style.border = "0";
+  document.body.appendChild(iframe);
+  const doc = iframe.contentWindow?.document;
+  if (doc) {
+    doc.open();
+    doc.write(fullHtml);
+    doc.close();
+    iframe.contentWindow?.focus();
+    setTimeout(() => {
+      iframe.contentWindow?.print();
+      setTimeout(() => {
+        if (iframe.parentNode) document.body.removeChild(iframe);
+      }, 2000);
+    }, 500);
+  }
 };
+
+// ---------------------------------------------------------------------------
+// GESTION DES UTILISATEURS (DIRECTEUR SEULEMENT)
+// ---------------------------------------------------------------------------
+
+export const dbFetchUsers = async (): Promise<any[]> => {
+  const res = await fetch("/api/users", {
+    headers: getAuthHeaders()
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || `HTTP ${res.status}`);
+  }
+  return await res.json();
+};
+
+export const dbCreateUser = async (userData: any): Promise<any> => {
+  const res = await fetch("/api/users", {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(userData)
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || `HTTP ${res.status}`);
+  }
+  return await res.json();
+};
+
+export const dbUpdateUser = async (userId: string, userData: any): Promise<any> => {
+  const res = await fetch(`/api/users/${userId}`, {
+    method: "PUT",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(userData)
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || `HTTP ${res.status}`);
+  }
+  return await res.json();
+};
+
+export const dbDeleteUser = async (userId: string): Promise<any> => {
+  const res = await fetch(`/api/users/${userId}`, {
+    method: "DELETE",
+    headers: getAuthHeaders()
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || `HTTP ${res.status}`);
+  }
+  return await res.json();
+};
+

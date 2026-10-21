@@ -13,7 +13,7 @@ service cloud.firestore {
     }
 
     function isBootstrapAdmin() {
-      return request.auth.token.email == "asmae.baya@gmail.com";
+      return request.auth.token.email == "mohammed.elkhouaja@gmail.com";
     }
 
     function getUserData(uid) {

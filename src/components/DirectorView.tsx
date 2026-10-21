@@ -22,7 +22,10 @@ import {
   AlertTriangle,
   Sparkles,
   Search,
-  Filter
+  Filter,
+  Bell,
+  Clock,
+  ArrowRight
 } from "lucide-react";
 import { 
   BarChart, 
@@ -39,8 +42,8 @@ import {
   LineChart,
   Line
 } from "recharts";
-import { Student, Class, Attendance, AttendanceStatus, SchoolLevel } from "../types";
-import { exportToCSV, getLocalData, setLocalData } from "../dbStore";
+import { Student, Class, Attendance, AttendanceStatus, SchoolLevel, Notification } from "../types";
+import { exportToCSV, getLocalData, setLocalData, printDocument } from "../dbStore";
 
 interface ImportedFile {
   fileId: string;
@@ -57,13 +60,17 @@ interface DirectorViewProps {
   students: Student[];
   classes: Class[];
   attendance: Attendance[];
+  notifications?: Notification[];
   onUploadJustification: (file: any) => void;
+  userRole?: string;
 }
 
 export default function DirectorView({ 
   students, 
   classes, 
   attendance,
+  notifications = [],
+  userRole
 }: DirectorViewProps) {
   
   // Selection / Search states
@@ -102,7 +109,7 @@ export default function DirectorView({
         fileName: "Import_Ministere_Inscriptions_Finit.xlsx",
         fileType: "Excel Spreadsheet",
         fileSize: "512 KB",
-        uploadedBy: "Asmae BAYA (Directrice)",
+        uploadedBy: "Mohammed EL KHOUAJA (Directeur)",
         uploadDate: "2026-06-01T08:00:00Z",
         description: "Fichier officiel d'autorisation d'inscription importé de la plateforme ministérielle (Massar).",
         recordCount: 820
@@ -113,40 +120,6 @@ export default function DirectorView({
   React.useEffect(() => {
     setLocalData("gsgf_director_imported_files", importedFiles);
   }, [importedFiles]);
-
-  // File drag & Upload simulators
-  const [fileInputName, setFileInputName] = React.useState("");
-  const [fileInputDesc, setFileInputDesc] = React.useState("");
-  const [fileInputSize, setFileInputSize] = React.useState("");
-  const [recordCountSim, setRecordCountSim] = React.useState(120);
-
-  const handleSimulateImport = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!fileInputName.trim()) {
-      alert("Veuillez donner un nom au fichier à importer.");
-      return;
-    }
-
-    const newFile: ImportedFile = {
-      fileId: `file_${Date.now()}`,
-      fileName: fileInputName.trim().endsWith(".csv") || fileInputName.trim().endsWith(".xlsx") || fileInputName.trim().endsWith(".pdf") 
-        ? fileInputName.trim() 
-        : `${fileInputName.trim()}.xlsx`,
-      fileType: fileInputName.toLowerCase().includes(".pdf") ? "PDF Document" : "Excel / CSV",
-      fileSize: fileInputSize || "85 KB",
-      uploadedBy: "Asmae BAYA (Directrice)",
-      uploadDate: new Date().toISOString(),
-      description: fileInputDesc.trim() || "Fichier de statistiques importé par la Directrice de l'école.",
-      recordCount: Number(recordCountSim) || 120
-    };
-
-    setImportedFiles(prev => [newFile, ...prev]);
-    setFileInputName("");
-    setFileInputDesc("");
-    setFileInputSize("");
-    setRecordCountSim(100);
-    alert(`Fichier '${newFile.fileName}' importé avec succès pour le contrôle trimestriel de l'école !`);
-  };
 
   const handleDeleteFile = (fileId: string) => {
     if (confirm("Voulez-vous supprimer ce rapport du registre d'importation ?")) {
@@ -163,36 +136,33 @@ export default function DirectorView({
       const studentIds = levelStudents.map(s => s.studentId);
       
       const levelLogs = attendance.filter(a => studentIds.includes(a.studentId));
-      const totalCalls = levelLogs.length;
+      const evaluatedCalls = levelLogs.filter(a => a.status !== AttendanceStatus.NOT_RECORDED).length;
 
-      if (totalCalls === 0) {
-        // Fallbacks for empty states to draw a clean dashboard
+      if (evaluatedCalls === 0) {
         return {
           level,
-          absenceRate: 2, // realistic fallback
-          totalCalls: levelStudents.length * 2,
-          absentCount: 1,
-          presentCount: levelStudents.length * 2 - 1,
+          absenceRate: 0,
+          totalCalls: 0,
+          absentCount: 0,
+          presentCount: 0,
           lateCount: 0,
-          justifiedCount: 1,
+          justifiedCount: 0,
           studentCount: levelStudents.length
         };
       }
 
-      const absentCount = levelLogs.filter(a => a.status === AttendanceStatus.ABSENT || a.status === AttendanceStatus.UNJUSTIFIED).length;
+      const absentCount = levelLogs.filter(a => (a.status === AttendanceStatus.ABSENT || a.status === AttendanceStatus.UNJUSTIFIED) && !a.isJustified).length;
       const lateCount = levelLogs.filter(a => a.status === AttendanceStatus.RETARD).length;
-      const justifiedCount = levelLogs.filter(a => a.status === AttendanceStatus.JUSTIFIED).length;
-      const presentCount = totalCalls - absentCount - justifiedCount;
+      const justifiedCount = levelLogs.filter(a => a.status === AttendanceStatus.JUSTIFIED || a.isJustified === true).length;
+      const presentCount = levelLogs.filter(a => a.status === AttendanceStatus.PRESENT).length;
 
-      // Calculate absence rate in percentage
-      const absenceRate = totalCalls > 0 
-        ? Math.round((absentCount / totalCalls) * 100) 
-        : 0;
+      // Calculate absence rate strictly from evaluated records
+      const absenceRate = Math.round((absentCount / evaluatedCalls) * 100);
 
       return {
         level,
         absenceRate,
-        totalCalls,
+        totalCalls: evaluatedCalls,
         absentCount,
         presentCount,
         lateCount,
@@ -206,15 +176,16 @@ export default function DirectorView({
   const globalSchoolMetrics = React.useMemo(() => {
     const totalStudents = students.length;
     const totalClasses = classes.length;
-    const totalLogs = attendance.length;
+    const evaluatedLogs = attendance.filter(a => a.status !== AttendanceStatus.NOT_RECORDED);
+    const totalLogs = evaluatedLogs.length;
 
-    const absTotal = attendance.filter(a => a.status === AttendanceStatus.ABSENT || a.status === AttendanceStatus.UNJUSTIFIED).length;
-    const justifiedTotal = attendance.filter(a => a.status === AttendanceStatus.JUSTIFIED).length;
-    const lateTotal = attendance.filter(a => a.status === AttendanceStatus.RETARD).length;
-    const presentTotal = totalLogs - absTotal - justifiedTotal;
+    const absTotal = evaluatedLogs.filter(a => (a.status === AttendanceStatus.ABSENT || a.status === AttendanceStatus.UNJUSTIFIED) && !a.isJustified).length;
+    const justifiedTotal = evaluatedLogs.filter(a => a.status === AttendanceStatus.JUSTIFIED || a.isJustified === true).length;
+    const lateTotal = evaluatedLogs.filter(a => a.status === AttendanceStatus.RETARD).length;
+    const presentTotal = evaluatedLogs.filter(a => a.status === AttendanceStatus.PRESENT).length;
 
-    const globalAbsenceRate = totalLogs > 0 ? Math.round((absTotal / totalLogs) * 100) : 3;
-    const globalPresenceRate = totalLogs > 0 ? Math.round(((presentTotal + lateTotal) / totalLogs) * 100) : 97;
+    const globalAbsenceRate = totalLogs > 0 ? Math.round((absTotal / totalLogs) * 100) : 0;
+    const globalPresenceRate = totalLogs > 0 ? Math.round(((presentTotal + lateTotal) / totalLogs) * 100) : 0;
 
     return {
       totalStudents,
@@ -255,28 +226,89 @@ export default function DirectorView({
     });
   }, [importedFiles, searchQuery, levelFilter]);
 
-  // Simulate exporting Director's Audit
-  const handleExportAuditCSV = () => {
-    const headers = [
-      "Niveau d'Étude Scolaire",
-      "Effectif d'Élèves",
-      "Total Appels Traités",
-      "Absences Constatées",
-      "Absences Justifiées",
-      "Taux d'Absence (%)"
-    ];
+  // Export Director's Audit as PDF with official school header
+  const handleExportAuditPDF = () => {
+    const htmlContent = `
+      <div class="mb-4">
+        <h5 class="pb-2 font-bold" style="color: #0f766e; font-weight: 700; border-bottom: 1px solid #cbd5e1;">1. Indicateurs Majeurs de l'Établissement (GSGF)</h5>
+        <div class="row g-3 mt-1">
+          <div class="col-6 col-md-3">
+            <div class="p-3 border rounded text-center" style="background-color: #f8fafc; border-color: #e2e8f0 !important;">
+              <span class="text-muted d-block uppercase tracking-wider" style="font-size: 10px; font-weight: 600;">Présence Globale</span>
+              <strong class="text-success fs-4 d-block mt-1">${globalSchoolMetrics.globalPresenceRate}%</strong>
+            </div>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="p-3 border rounded text-center" style="background-color: #f8fafc; border-color: #e2e8f0 !important;">
+              <span class="text-muted d-block uppercase tracking-wider" style="font-size: 10px; font-weight: 600;">Taux d'Absence</span>
+              <strong class="text-danger fs-4 d-block mt-1">${globalSchoolMetrics.globalAbsenceRate}%</strong>
+            </div>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="p-3 border rounded text-center" style="background-color: #f8fafc; border-color: #e2e8f0 !important;">
+              <span class="text-muted d-block uppercase tracking-wider" style="font-size: 10px; font-weight: 600;">Retards Relevés</span>
+              <strong class="text-dark fs-4 d-block mt-1">${globalSchoolMetrics.lateTotal}</strong>
+            </div>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="p-3 border rounded text-center" style="background-color: #f8fafc; border-color: #e2e8f0 !important;">
+              <span class="text-muted d-block uppercase tracking-wider" style="font-size: 10px; font-weight: 600;">Médiations / Justifiés</span>
+              <strong class="text-primary fs-4 d-block mt-1">${globalSchoolMetrics.justifiedTotal}</strong>
+            </div>
+          </div>
+        </div>
+      </div>
 
-    const rows = statsByLevel.map(s => [
-      s.level,
-      s.studentCount,
-      s.totalCalls,
-      s.absentCount,
-      s.justifiedCount,
-      `${s.absenceRate}%`
-    ]);
+      <div class="mb-4">
+        <h5 class="pb-2 font-bold" style="color: #0f766e; font-weight: 700; border-bottom: 1px solid #cbd5e1;">2. Répartition des Effectifs Globaux</h5>
+        <div class="row g-3 mt-1">
+          <div class="col-6">
+            <div class="p-3 border rounded text-center" style="background-color: #f8fafc; border-color: #e2e8f0 !important;">
+              <span class="text-muted d-block uppercase tracking-wider" style="font-size: 10px; font-weight: 600;">Total Élèves Inscrits</span>
+              <strong class="text-dark fs-5 d-block mt-1">${globalSchoolMetrics.totalStudents} Élèves</strong>
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="p-3 border rounded text-center" style="background-color: #f8fafc; border-color: #e2e8f0 !important;">
+              <span class="text-muted d-block uppercase tracking-wider" style="font-size: 10px; font-weight: 600;">Total Classes Opérationnelles</span>
+              <strong class="text-dark fs-5 d-block mt-1">${globalSchoolMetrics.totalClasses} Classes</strong>
+            </div>
+          </div>
+        </div>
+      </div>
 
-    exportToCSV("GSGF_Bilan_Direction_Absences_Niveau.csv", headers, rows);
-    alert("Exportation du rapport statistique de l'école téléchargée avec succès.");
+      <div class="mb-4">
+        <h5 class="pb-2 font-bold" style="color: #0f766e; font-weight: 700; border-bottom: 1px solid #cbd5e1;">3. Statistiques de l'Assiduité par Cycle / Niveau</h5>
+        <table class="table table-bordered align-middle">
+          <thead>
+            <tr>
+              <th class="text-center">Cycle / Niveau</th>
+              <th class="text-center">Effectif Élèves</th>
+              <th class="text-center">Total Appels</th>
+              <th class="text-center">Absences Constatées</th>
+              <th class="text-center">Absences Justifiées</th>
+              <th class="text-center">Retards Relevés</th>
+              <th class="text-center">Taux d'Absence (%)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${statsByLevel.map(s => `
+              <tr>
+                <td class="fw-bold">${s.level}</td>
+                <td class="text-center font-monospace">${s.studentCount}</td>
+                <td class="text-center font-monospace">${s.totalCalls}</td>
+                <td class="text-center font-monospace text-danger">${s.absentCount}</td>
+                <td class="text-center font-monospace text-success">${s.justifiedCount}</td>
+                <td class="text-center font-monospace text-warning">${s.lateCount}</td>
+                <td class="text-center font-monospace fw-bold" style="color: ${s.absenceRate > 8 ? '#dc3545' : s.absenceRate > 5 ? '#ffc107' : '#198754'}">${s.absenceRate}%</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    printDocument("Bilan Global de l'Assiduité Scolaire", htmlContent);
   };
 
   return (
@@ -295,7 +327,7 @@ export default function DirectorView({
           </p>
         </div>
         <div className="flex items-center gap-1.5 px-3 py-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-350 shadow-xs shrink-0 font-mono">
-          <span>Rôle : Directrice d'Établissement</span>
+          <span>Rôle : Directeur d'Établissement</span>
         </div>
       </div>
 
@@ -366,19 +398,22 @@ export default function DirectorView({
         
         {/* Absence rate charts for each school levels */}
         <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-6 rounded-2xl shadow-xs space-y-4">
-          <div className="flex justify-between items-center border-b border-slate-50 dark:border-slate-800 pb-3">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-50 dark:border-slate-800 pb-3">
             <div>
               <h3 className="font-extrabold text-slate-800 dark:text-white text-sm">Bilan Graphique des Absences par Niveau</h3>
               <p className="text-[11px] text-slate-400">Comparaison synthétique trimestrielle des absences constatées par cycle scolaire.</p>
             </div>
             
-            <button
-              onClick={handleExportAuditCSV}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-white font-bold text-xs rounded-xl cursor-pointer transition-colors border border-slate-200 dark:border-slate-700"
-            >
-              <Download size={12} />
-              Bilan Direction
-            </button>
+            {userRole !== "Administrateur" && (
+              <button
+                type="button"
+                onClick={handleExportAuditPDF}
+                className="w-full sm:w-auto min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-white font-bold text-xs rounded-xl cursor-pointer transition-colors border border-slate-200 dark:border-slate-700"
+              >
+                <Download size={14} />
+                Bilan Direction (PDF)
+              </button>
+            )}
           </div>
 
           <div className="h-64 mt-4 select-none">
@@ -441,172 +476,55 @@ export default function DirectorView({
 
       </div>
 
-      {/* Imported Files & School Reports Central Registry */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        {/* Left column: simulate importing a school report spreadsheet */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-6 rounded-2xl shadow-sm space-y-4 h-fit">
-          <div>
-            <h3 className="font-extrabold text-slate-800 dark:text-white text-sm">Importer un Rapport / Fichier XLS</h3>
-            <p className="text-[11px] text-slate-400">Intégrer des données d'assiduité externes sous format CSV, Excel ou PDF médical.</p>
+      {/* Flux d'activités & Alertes en Temps Réel — Réservé exclusivement à la Session Direction */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-6 rounded-2xl shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b border-slate-50 dark:border-slate-800 pb-3 gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400 flex items-center justify-center">
+              <Bell size={16} />
+            </div>
+            <div>
+              <h3 className="font-extrabold text-slate-800 dark:text-white text-sm">Flux d'activités & Journal des Alertes</h3>
+              <p className="text-[11px] text-slate-400">Flux d'activité exclusif à la session Direction : suivi des appels, alertes SMS aux tuteurs et seuils d'absence.</p>
+            </div>
           </div>
-
-          <form onSubmit={handleSimulateImport} className="space-y-4">
-            <div className="space-y-1">
-              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Nom du fichier de rapport *</label>
-              <input
-                type="text"
-                required
-                placeholder="Ex : Rapport_Absence_Mai_Primaire.xlsx"
-                value={fileInputName}
-                onChange={(e) => setFileInputName(e.target.value)}
-                className="w-full px-3 py-1.5 text-xs border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none dark:bg-slate-950 dark:text-gray-200"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Taille estimée</label>
-                <input
-                  type="text"
-                  placeholder="Ex: 340 KB"
-                  value={fileInputSize}
-                  onChange={(e) => setFileInputSize(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none dark:bg-slate-950 dark:text-gray-200"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Lignes log simulateur</label>
-                <input
-                  type="number"
-                  placeholder="Ex: 150"
-                  value={recordCountSim}
-                  onChange={(e) => setRecordCountSim(Number(e.target.value))}
-                  className="w-full px-3 py-1.5 text-xs border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none dark:bg-slate-950 dark:text-gray-200"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Description du contenu</label>
-              <textarea
-                rows={2}
-                placeholder="Ex : Extraction des absences du cycle collège générée par le rectorat..."
-                value={fileInputDesc}
-                onChange={(e) => setFileInputDesc(e.target.value)}
-                className="w-full px-3 py-1.5 text-xs border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none dark:bg-slate-950 dark:text-gray-200"
-              />
-            </div>
-
-            <button
-              type="submit"
-              className="w-full py-2 bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-teal-500/10 cursor-pointer"
-            >
-              <Upload size={13} />
-              Intégrer le fichier à l'école
-            </button>
-          </form>
+          <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono">
+            {notifications.length} événements enregistrés
+          </span>
         </div>
 
-        {/* Right columns: Imported list and downloads */}
-        <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl p-6 shadow-sm flex flex-col justify-between">
-          <div className="space-y-4">
-            
-            {/* Header with search block */}
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-50 dark:border-slate-800 pb-3">
-              <div>
-                <h3 className="font-extrabold text-slate-800 dark:text-white text-sm">Registre d'Assiduité des Documents Pilotés</h3>
-                <p className="text-[11px] text-slate-400">Dossiers d'absence, certificats médicaux ou rapports XLS intégrés dans le système.</p>
-              </div>
-              <FolderOpen size={16} className="text-slate-400" />
+        <div className="space-y-3 pt-2">
+          {notifications.length === 0 ? (
+            <div className="text-center py-8 text-slate-400 text-xs">
+              Aucun événement récent dans le flux d'activité.
             </div>
-
-            {/* Quick search and filters for files */}
-            <div className="flex flex-col sm:flex-row gap-2">
-              <div className="relative flex-1">
-                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="Filtrer les fichiers de l'école..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1.5 text-[11px] border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none dark:bg-slate-950 dark:text-white"
-                />
-              </div>
-              <select
-                value={levelFilter}
-                onChange={(e) => setLevelFilter(e.target.value)}
-                className="px-2 py-1.5 text-[11px] border border-slate-200 dark:border-slate-800 rounded-lg dark:bg-slate-950 dark:text-gray-300"
+          ) : (
+            notifications.slice(0, 6).map((notif) => (
+              <div 
+                key={notif.notificationId} 
+                className="flex items-start justify-between p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/30 hover:border-teal-200 dark:hover:border-teal-800 transition-colors"
               >
-                <option value="">Tous Formats</option>
-                <option value="CSV">XLS / CSV</option>
-                <option value="PDF">Fichiers PDF</option>
-              </select>
-            </div>
-
-            {/* Files log listings */}
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 pr-1 overflow-y-auto max-h-[300px]">
-              {filteredFiles.map((f) => (
-                <div key={f.fileId} className="py-3 flex items-start justify-between gap-4 text-xs">
-                  <div className="flex gap-3">
-                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                      f.fileType.includes("PDF") 
-                        ? "bg-rose-50 text-rose-700 dark:bg-rose-950/40" 
-                        : "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40"
-                    }`}>
-                      <FileCheck size={16} />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="font-bold text-slate-800 dark:text-white truncate max-w-[280px] leading-tight">
-                        {f.fileName}
-                      </p>
-                      <p className="text-[10px] text-slate-400 shrink-0 mt-0.5">{f.description}</p>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px] text-slate-400 font-medium font-mono mt-1">
-                        <span>Auteur: {f.uploadedBy}</span>
-                        <span>•</span>
-                        <span>{f.recordCount} lignes de données</span>
-                      </div>
-                    </div>
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className={`mt-0.5 shrink-0 w-7 h-7 rounded-lg flex items-center justify-center ${
+                    notif.type === "sms" ? "bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-400" :
+                    notif.type === "email" ? "bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-400" :
+                    "bg-teal-50 text-teal-700 dark:bg-teal-950/50 dark:text-teal-400"
+                  }`}>
+                    <Bell size={13} />
                   </div>
-
-                  <div className="flex items-center gap-2">
-                    <span className="text-[9px] text-slate-400 font-mono hidden sm:inline whitespace-nowrap">
-                      {new Date(f.uploadDate).toLocaleDateString("fr-FR")}
-                    </span>
-                    <button
-                      onClick={() => {
-                        const link = document.createElement("a");
-                        link.href = "#";
-                        alert(`Audit de conformité valide pour '${f.fileName}'. Signature cryptologique certifiée par le Directeur.`);
-                      }}
-                      className="px-2.5 py-1 text-[10px] font-bold bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-600 dark:text-slate-350 border border-slate-200 dark:border-slate-700 rounded-lg cursor-pointer"
-                    >
-                      Vérifier
-                    </button>
-                    <button
-                      onClick={() => handleDeleteFile(f.fileId)}
-                      className="p-1 text-slate-400 hover:text-rose-600 rounded-lg cursor-pointer transition-colors"
-                      title="Supprimer ce fichier"
-                    >
-                      <XIcon size={12} />
-                    </button>
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="font-bold text-slate-800 dark:text-white text-xs">{notif.title}</p>
+                    <p className="text-slate-500 dark:text-slate-400 text-xs line-clamp-2 leading-relaxed">{notif.message}</p>
                   </div>
                 </div>
-              ))}
-              {filteredFiles.length === 0 && (
-                <div className="text-center py-20 text-slate-400">
-                  Aucun fichier ou rapport scolaire décelé dans ce filtre.
+                <div className="shrink-0 text-right pl-3 text-[10px] font-mono text-slate-400">
+                  <span>{new Date(notif.date).toLocaleDateString("fr-FR")}</span>
+                  <span className="block">{new Date(notif.date).toLocaleTimeString("fr-FR", { hour: '2-digit', minute: '2-digit' })}</span>
                 </div>
-              )}
-            </div>
-
-          </div>
-          
-          <div className="text-[10px] text-slate-400 italic pt-4 mt-4 border-t border-slate-100 dark:border-slate-800 text-center">
-            Les certificats d'assiduité sont signés et archivés sous clé de cryptage administrative, conformément aux protocoles du GSGF.
-          </div>
+              </div>
+            ))
+          )}
         </div>
-
       </div>
 
     </div>

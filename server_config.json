@@ -1,0 +1,9 @@
+{
+  "server_ip": "127.0.0.1",
+  "port": 3000,
+  "mysql_host": "localhost",
+  "mysql_port": 3306,
+  "mysql_database": "gsgf_assiduite",
+  "mysql_user": "root",
+  "mysql_password": "YourSecurePassword123!"
+}
